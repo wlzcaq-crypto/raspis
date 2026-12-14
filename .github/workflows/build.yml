@@ -21,6 +21,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Remove old releases built before the history cleanup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for t in v1.0.1 v1.0.2 v1.0.3; do
+            gh release delete "$t" --cleanup-tag -y -R "${{ github.repository }}" || true
+            git push origin --delete "$t" || true
+          done
+
       - name: Restore signing key
         env:
           KS: ${{ secrets.RELEASE_KEYSTORE_B64 }}
