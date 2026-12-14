@@ -1,0 +1,415 @@
+package ru.raspis.app.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.runtime.mutableIntStateOf
+import ru.raspis.app.notify.MuteController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.raspis.app.BuildConfig
+import ru.raspis.app.data.AppClock
+import ru.raspis.app.data.AppData
+import ru.raspis.app.data.DefaultSchedule
+import ru.raspis.app.data.Holiday
+import ru.raspis.app.data.Palette
+import ru.raspis.app.data.Repo
+import ru.raspis.app.data.fmtDate
+import ru.raspis.app.ocr.Ocr
+import ru.raspis.app.widget.ScheduleWidgetReceiver
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    SectionLabel(title)
+    MonoCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp)) { content() }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
+    var addHoliday by remember { mutableStateOf(false) }
+    var colorFor by remember { mutableStateOf<String?>(null) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
+    var pendingImport by remember { mutableStateOf<String?>(null) }
+
+    val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            val ok = runCatching {
+                val text = Repo.exportJson(ctx)
+                withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
+                }
+            }.isSuccess
+            Toast.makeText(ctx, if (ok) "Бэкап сохранён" else "Не удалось сохранить файл", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val text = runCatching {
+                withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+            }.getOrNull()
+            if (text == null) Toast.makeText(ctx, "Не удалось прочитать файл", Toast.LENGTH_SHORT).show()
+            else pendingImport = text
+        }
+    }
+
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) Toast.makeText(ctx, "Без разрешения уведомления не придут", Toast.LENGTH_LONG).show()
+    }
+
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                val res = runCatching { withContext(Dispatchers.Default) { Ocr.recognize(ctx, uri, data.schedule) } }
+                busy = false
+                res.onSuccess { r ->
+                    if (r.found == 0) {
+                        Toast.makeText(ctx, "Не нашёл уроков на фото. Попробуй более чёткое фото или заполни вручную.", Toast.LENGTH_LONG).show()
+                    }
+                    onEdit(EditorRequest(if (r.found == 0) data.schedule else r.schedule, fromPhoto = true, raw = r.raw))
+                }.onFailure {
+                    Toast.makeText(ctx, "Ошибка распознавания: ${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(top = 20.dp, bottom = BottomBarSpace),
+    ) {
+        GradientText("Настройки", MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp), Modifier.padding(start = 4.dp))
+
+        Section("Виджет") {
+            Text("Растягивается: узкий показывает текущий урок, средний — сейчас и далее, большой — весь день.", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = {
+                scope.launch {
+                    val ok = runCatching { GlanceAppWidgetManager(ctx).requestPinGlanceAppWidget(ScheduleWidgetReceiver::class.java) }.getOrDefault(false)
+                    if (!ok) Toast.makeText(ctx, "Добавь вручную: долгое нажатие на рабочем столе → Виджеты → Расписание", Toast.LENGTH_LONG).show()
+                }
+            }) { Text("Добавить виджет на экран") }
+        }
+
+        Section("Уведомления") {
+            SwitchRow("Напоминать перед уроком", "Предмет и кабинет", data.notifyEnabled) { on ->
+                if (on && Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                Repo.update(ctx) { it.copy(notifyEnabled = on) }
+            }
+            if (data.notifyEnabled) {
+                Spacer(Modifier.height(8.dp))
+                Text("За сколько минут", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (m in listOf(2, 5, 10)) {
+                        FilterChip(selected = data.notifyMinutes == m, onClick = { Repo.update(ctx) { it.copy(notifyMinutes = m) } }, label = { Text("$m мин") })
+                    }
+                }
+            }
+        }
+
+        Section("Беззвучно на уроках") {
+            val access = remember(resumeTick) { MuteController.hasSilentAccess(ctx) }
+            SwitchRow(
+                "Выключать звук на время урока",
+                "После звонка вернётся как было: звук или вибрация",
+                data.muteEnabled,
+            ) { on -> Repo.update(ctx) { it.copy(muteEnabled = on) } }
+            if (data.muteEnabled) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !data.muteVibrate, onClick = { Repo.update(ctx) { it.copy(muteVibrate = false) } }, label = { Text("Без звука") })
+                    FilterChip(selected = data.muteVibrate, onClick = { Repo.update(ctx) { it.copy(muteVibrate = true) } }, label = { Text("Вибрация") })
+                }
+                if (!data.muteVibrate && !access) {
+                    Text(
+                        "Чтобы ставить режим «Без звука», Android просит доступ к режиму «Не беспокоить». Пока доступа нет, будет ставиться вибрация.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                    FilledTonalButton(onClick = {
+                        ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }) { Text("Дать доступ") }
+                }
+            }
+        }
+
+        Section("Каникулы") {
+            if (data.holidays.isEmpty()) {
+                Text("На каникулах виджет и напоминания отдыхают, а показывается первый учебный день после них.", style = MaterialTheme.typography.bodyMedium)
+            }
+            for (h in data.holidays.sortedBy { it.start }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(h.name, style = MaterialTheme.typography.bodyLarge)
+                        Text("${fmtDate(LocalDate.parse(h.start))} – ${fmtDate(LocalDate.parse(h.end))} ${LocalDate.parse(h.end).year}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { Repo.update(ctx) { d -> d.copy(holidays = d.holidays.filterNot { it.id == h.id }) } }) {
+                        Icon(Icons.Filled.Delete, "Удалить")
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { addHoliday = true }) { Text("Добавить каникулы") }
+        }
+
+        Section("Расписание") {
+            Text(data.schedule.title, style = MaterialTheme.typography.bodyLarge)
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Загрузить с фото")
+            }
+            Text(
+                "Распознаётся на телефоне, без интернета. После распознавания покажу, что получилось, и можно поправить.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+            )
+            OutlinedButton(onClick = { onEdit(EditorRequest(data.schedule, fromPhoto = false)) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Изменить вручную (уроки и звонки)")
+            }
+            Spacer(Modifier.height(8.dp))
+            SwitchRow("Учёба в субботу", null, data.showSaturday) { on -> Repo.update(ctx) { it.copy(showSaturday = on) } }
+            TextButton(onClick = { confirmReset = true }) { Text("Вернуть шаблон 10В") }
+        }
+
+        Section("Бэкап") {
+            Text("Расписание, домашка, заметки, каникулы и настройки в одном файле. Сохрани его на Google Диск или в облако Samsung, чтобы перенести на новый телефон.", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { exportFile.launch("raspisanie-${AppClock.today()}.json") }) { Text("Сохранить в файл") }
+                OutlinedButton(onClick = { importFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }) { Text("Восстановить") }
+            }
+        }
+
+        Section("Работа в фоне") {
+            val unrestricted = remember(resumeTick) {
+                ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+            }
+            val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+            Text(
+                if (unrestricted) "Батарея: без ограничений ✓" else "Батарея: оптимизируется",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                if (samsung) "На Samsung (One UI) система может «усыпить» приложение, и тогда напоминания и беззвучный режим опоздают. " +
+                    "Разреши работу без ограничений и проверь: Настройки → Обслуживание устройства → Батарея → Ограничения фонового использования — «Расписания» не должно быть в «Спящих» и «Глубоко спящих» приложениях."
+                else "Чтобы напоминания и беззвучный режим срабатывали вовремя, разреши приложению работать без ограничений батареи.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!unrestricted) {
+                    FilledTonalButton(onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }) { Text("Без ограничений") }
+                }
+                OutlinedButton(onClick = {
+                    ctx.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }) { Text("О приложении") }
+            }
+        }
+
+        val subjects = data.schedule.subjects()
+        if (subjects.isNotEmpty()) {
+            Section("Цвета предметов") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (s in subjects) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable { colorFor = s }.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(subjectColor(data, s)))
+                            Spacer(Modifier.width(8.dp))
+                            Text(s, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        }
+
+        Section("Обновления") { UpdateSection() }
+    }
+
+    if (busy) {
+        Dialog(onDismissRequest = {}) {
+            Surface(shape = RoundedCornerShape(24.dp)) {
+                Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.width(16.dp))
+                    Text("Распознаю расписание…")
+                }
+            }
+        }
+    }
+
+    pendingImport?.let { text ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Восстановить из бэкапа?") },
+            text = { Text("Всё текущее (расписание, домашка, настройки) заменится данными из файла.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    val err = Repo.importJson(ctx, text)
+                    Toast.makeText(ctx, err ?: "Восстановлено", Toast.LENGTH_SHORT).show()
+                }) { Text("Восстановить") }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Отмена") } },
+        )
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Вернуть шаблон?") },
+            text = { Text("Текущее расписание заменится на 10В, 1-я четверть. Домашка останется.") },
+            confirmButton = { TextButton(onClick = { confirmReset = false; Repo.update(ctx) { it.copy(schedule = DefaultSchedule.value) } }) { Text("Вернуть") } },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Отмена") } },
+        )
+    }
+
+    if (addHoliday) {
+        val st = rememberDateRangePickerState()
+        var name by remember { mutableStateOf("Каникулы") }
+        DatePickerDialog(
+            onDismissRequest = { addHoliday = false },
+            confirmButton = {
+                TextButton(
+                    enabled = st.selectedStartDateMillis != null,
+                    onClick = {
+                        val s = st.selectedStartDateMillis!!.toDate()
+                        val e = (st.selectedEndDateMillis ?: st.selectedStartDateMillis!!).toDate()
+                        Repo.update(ctx) { d ->
+                            d.copy(holidays = d.holidays + Holiday(System.currentTimeMillis(), s.toString(), e.toString(), name.ifBlank { "Каникулы" }))
+                        }
+                        addHoliday = false
+                    },
+                ) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { addHoliday = false }) { Text("Отмена") } },
+        ) {
+            OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+            DateRangePicker(state = st, modifier = Modifier.weight(1f), title = { Text("Даты каникул", modifier = Modifier.padding(start = 24.dp, top = 8.dp)) })
+        }
+    }
+
+    colorFor?.let { subj ->
+        AlertDialog(
+            onDismissRequest = { colorFor = null },
+            confirmButton = { TextButton(onClick = { colorFor = null }) { Text("Готово") } },
+            title = { Text(subj) },
+            text = {
+                val cur = Palette.indexFor(data, subj)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Palette.colors.forEachIndexed { i, (light, _) ->
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(Color(light))
+                                .then(if (i == cur) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                                .clickable { Repo.update(ctx) { d -> d.copy(subjectColors = d.subjectColors + (subj to i)) } },
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+private fun Long.toDate(): LocalDate = Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()

@@ -1,0 +1,179 @@
+package ru.raspis.app.data
+
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.TextStyle
+import java.util.Locale
+
+val RU: Locale = Locale.forLanguageTag("ru")
+
+data class Slot(
+    val date: LocalDate,
+    /** 1..N */
+    val no: Int,
+    val bell: Bell,
+    val lesson: Lesson,
+    val homework: Homework?,
+)
+
+sealed interface NowState {
+    /** Идёт урок. */
+    data class InLesson(val slot: Slot, val minutesLeft: Int, val progress: Float, val next: Slot?) : NowState
+    /** Перемена / до первого урока. */
+    data class Waiting(val next: Slot, val minutesToStart: Int, val isFirst: Boolean) : NowState
+    /** Уроки на показанный день ещё не начались (другой день) или закончились. */
+    data class OtherDay(val first: Slot?) : NowState
+}
+
+data class DayView(
+    val date: LocalDate,
+    val isToday: Boolean,
+    val slots: List<Slot>,
+    val now: NowState,
+    /** Каникулы, которые идут сегодня (если идут). */
+    val holidayNow: Holiday?,
+)
+
+object DayLogic {
+
+    fun dayIndex(date: LocalDate): Int = date.dayOfWeek.value - 1 // Пн=0 .. Вс=6
+
+    fun holidayOn(data: AppData, date: LocalDate): Holiday? {
+        val s = date.toString()
+        return data.holidays.firstOrNull { s >= it.start && s <= it.end }
+    }
+
+    /** Непустые уроки на дату (с учётом каникул и выходных). */
+    fun slotsFor(data: AppData, date: LocalDate): List<Slot> {
+        val idx = dayIndex(date)
+        if (idx > 5) return emptyList()
+        if (idx == 5 && !data.showSaturday) return emptyList()
+        if (holidayOn(data, date) != null) return emptyList()
+        return rawSlots(data, date)
+    }
+
+    /** Уроки по сетке дня недели без учёта каникул. */
+    fun rawSlots(data: AppData, date: LocalDate): List<Slot> {
+        val idx = dayIndex(date)
+        val day = data.schedule.days.getOrNull(idx) ?: return emptyList()
+        val ds = date.toString()
+        return day.mapIndexedNotNull { i, lesson ->
+            if (lesson.isEmpty) null else {
+                val bell = data.schedule.bells.getOrNull(i) ?: return@mapIndexedNotNull null
+                Slot(date, i + 1, bell, lesson, data.homework.firstOrNull { it.date == ds && it.lessonNo == i + 1 })
+            }
+        }
+    }
+
+    fun nextSchoolDay(data: AppData, from: LocalDate, maxDays: Int = 120): LocalDate? {
+        var d = from
+        repeat(maxDays) {
+            if (slotsFor(data, d).isNotEmpty()) return d
+            d = d.plusDays(1)
+        }
+        return null
+    }
+
+    fun view(data: AppData, now: LocalDateTime = AppClock.now()): DayView {
+        val today = now.toLocalDate()
+        val minute = now.hour * 60 + now.minute
+        val todaySlots = slotsFor(data, today)
+        val holiday = holidayOn(data, today)
+
+        if (todaySlots.isNotEmpty() && minute < todaySlots.last().bell.end) {
+            val cur = todaySlots.firstOrNull { minute >= it.bell.start && minute < it.bell.end }
+            val state: NowState = if (cur != null) {
+                val len = (cur.bell.end - cur.bell.start).coerceAtLeast(1)
+                val passed = minute - cur.bell.start + now.second / 60f
+                NowState.InLesson(
+                    slot = cur,
+                    minutesLeft = cur.bell.end - minute,
+                    progress = (passed / len).coerceIn(0f, 1f),
+                    next = todaySlots.firstOrNull { it.bell.start >= cur.bell.end },
+                )
+            } else {
+                val next = todaySlots.first { it.bell.start > minute }
+                NowState.Waiting(next, next.bell.start - minute, next == todaySlots.first())
+            }
+            return DayView(today, true, todaySlots, state, holiday)
+        }
+
+        val nextDay = nextSchoolDay(data, today.plusDays(1))
+        if (nextDay == null) return DayView(today, true, emptyList(), NowState.OtherDay(null), holiday)
+        val slots = slotsFor(data, nextDay)
+        return DayView(nextDay, false, slots, NowState.OtherDay(slots.firstOrNull()), holiday)
+    }
+
+    private fun norm(s: String) = s.trim().lowercase()
+
+    /** Следующее занятие этого предмета после урока [afterNo] даты [after] (сдвоенные уроки пропускаются). */
+    fun nextOccurrence(data: AppData, subject: String, after: LocalDate, afterNo: Int): Slot? {
+        val key = norm(subject)
+        val first = slotsFor(data, after)
+        var skipUntil = afterNo
+        while (first.any { it.no == skipUntil + 1 && norm(it.lesson.subject) == key }) skipUntil++
+        first.firstOrNull { it.no > skipUntil && norm(it.lesson.subject) == key }?.let { return it }
+        var d = after.plusDays(1)
+        repeat(120) {
+            slotsFor(data, d).firstOrNull { norm(it.lesson.subject) == key }?.let { return it }
+            d = d.plusDays(1)
+        }
+        return null
+    }
+
+    fun slotAt(data: AppData, date: LocalDate, no: Int): Slot? {
+        val lesson = data.schedule.days.getOrNull(dayIndex(date))?.getOrNull(no - 1) ?: return null
+        val bell = data.schedule.bells.getOrNull(no - 1) ?: return null
+        val ds = date.toString()
+        return Slot(date, no, bell, lesson, data.homework.firstOrNull { it.date == ds && it.lessonNo == no })
+    }
+}
+
+fun fmtTime(min: Int): String = "%02d:%02d".format(min / 60, min % 60)
+
+fun fmtRange(b: Bell) = "${fmtTime(b.start)}–${fmtTime(b.end)}"
+
+fun dayName(d: LocalDate): String =
+    d.dayOfWeek.getDisplayName(TextStyle.FULL_STANDALONE, RU).replaceFirstChar { it.uppercase() }
+
+fun dayShort(d: DayOfWeek): String = when (d) {
+    DayOfWeek.MONDAY -> "Пн"; DayOfWeek.TUESDAY -> "Вт"; DayOfWeek.WEDNESDAY -> "Ср"
+    DayOfWeek.THURSDAY -> "Чт"; DayOfWeek.FRIDAY -> "Пт"; DayOfWeek.SATURDAY -> "Сб"
+    DayOfWeek.SUNDAY -> "Вс"
+}
+
+private val months = listOf("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
+
+fun fmtDate(d: LocalDate) = "${d.dayOfMonth} ${months[d.monthValue - 1]}"
+
+fun relDay(d: LocalDate, today: LocalDate = AppClock.today()): String = when (d) {
+    today -> "сегодня"
+    today.plusDays(1) -> "завтра"
+    today.minusDays(1) -> "вчера"
+    else -> "${dayShort(d.dayOfWeek).lowercase()}, ${fmtDate(d)}"
+}
+
+fun minutesWord(n: Int): String {
+    val m10 = n % 10; val m100 = n % 100
+    val w = when {
+        m100 in 11..14 -> "минут"
+        m10 == 1 -> "минута"
+        m10 in 2..4 -> "минуты"
+        else -> "минут"
+    }
+    return "$n $w"
+}
+
+fun fmtDuration(min: Int): String =
+    if (min < 60) "$min мин" else "${min / 60} ч ${min % 60} мин"
+
+fun lessonsWord(n: Int): String {
+    val m10 = n % 10; val m100 = n % 100
+    return when {
+        m100 in 11..14 -> "$n уроков"
+        m10 == 1 -> "$n урок"
+        m10 in 2..4 -> "$n урока"
+        else -> "$n уроков"
+    }
+}
