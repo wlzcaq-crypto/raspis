@@ -433,6 +433,7 @@ fun PhotoViewer(photos: List<String>, start: Int, onClose: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ZoomableImage(name: String) {
     var scale by remember { mutableFloatStateOf(1f) }
