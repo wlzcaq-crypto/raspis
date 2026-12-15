@@ -185,7 +185,7 @@ fun GradesScreen(data: AppData) {
                             }
                         }
                         Text(
-                            "Норма: 3 оценки за четверть на каждый урок в неделю (${norms.firstOrNull()?.daysLeft ?: 0} дн. до конца полугодия).",
+                            "Минимум для оценки за полугодие: 6 отметок при 1–2 уроках в неделю, 10 — при 3 и больше (как в положениях школ СПб; точную цифру твоей школы можно уточнить у классного). До конца полугодия ${norms.firstOrNull()?.daysLeft ?: 0} дн.",
                             style = MaterialTheme.typography.bodySmall, color = m.faint, modifier = Modifier.padding(top = 6.dp),
                         )
                     }
@@ -304,8 +304,14 @@ private fun GradeChip(g: Grade, onClick: () -> Unit) {
 }
 
 
-/** Сколько оценок нужно за полугодие: 3 за четверть на каждый урок в неделю → 6 за полугодие. */
+/**
+ * Минимум отметок за полугодие (10–11 классы аттестуются по полугодиям).
+ * Как в положениях о текущем контроле школ СПб (напр. ГБОУ СОШ №617, п. 4.2):
+ * 1–2 урока в неделю — не менее 6 отметок, 3 и больше — не менее 10.
+ */
 object GradeNorms {
+    fun needFor(perWeek: Int) = if (perWeek <= 2) 6 else 10
+
     data class Norm(val subject: String, val perWeek: Int, val need: Int, val have: Int, val periodName: String, val daysLeft: Int) {
         val missing get() = (need - have).coerceAtLeast(0)
     }
@@ -325,7 +331,7 @@ object GradeNorms {
         val skip = setOf("рв", "разговоры о важном", "профориентация", "ип", "индивидуальный проект")
         return perWeek.filter { ru.raspis.app.diary.SubjectMatch.norm(it.key) !in skip }.map { (subj, n) ->
             val have = inPeriod.count { ru.raspis.app.diary.SubjectMatch.matches(subj, it.subject) }
-            Norm(subj, n, n * 6, have, name, left)
+            Norm(subj, n, needFor(n), have, name, left)
         }
     }
 }

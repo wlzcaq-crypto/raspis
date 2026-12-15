@@ -57,7 +57,10 @@ jobs:
           name: raspisanie-apk
           path: out/*.apk
 
+      # Релиз только когда в сообщении коммита есть [release] (или ручной запуск):
+      # каждое новое APK Play Защита проверяет заново, поэтому выпускаем реже, пачками.
       - name: Publish release
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}

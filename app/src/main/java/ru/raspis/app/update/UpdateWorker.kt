@@ -21,7 +21,7 @@ import ru.raspis.app.R
 import ru.raspis.app.ui.MainActivity
 import java.util.concurrent.TimeUnit
 
-/** Раз в час (когда есть интернет) смотрит GitHub Releases и присылает «Доступно новое обновление». */
+/** Каждые 15 минут (минимум Android; когда есть интернет) смотрит GitHub Releases и присылает «Доступно новое обновление». */
 class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
@@ -37,11 +37,11 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
         fun schedule(ctx: Context) {
             createChannel(ctx)
-            val req = PeriodicWorkRequestBuilder<UpdateWorker>(1, TimeUnit.HOURS)
+            val req = PeriodicWorkRequestBuilder<UpdateWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setInitialDelay(2, TimeUnit.MINUTES)
+                .setInitialDelay(1, TimeUnit.MINUTES)
                 .build()
-            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
         private fun createChannel(ctx: Context) {
