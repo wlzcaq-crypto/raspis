@@ -1,5 +1,8 @@
 package ru.raspis.app.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.asImageBitmap
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -117,6 +120,16 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
     var confirmReset by remember { mutableStateOf(false) }
     var addHoliday by remember { mutableStateOf(false) }
     var reportOpen by remember { mutableStateOf(false) }
+    var shareOpen by remember { mutableStateOf(false) }
+    var importOpen by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
+    var importError by remember { mutableStateOf<String?>(null) }
+    val pickQr = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            val t = ru.raspis.app.share.ScheduleShare.readQr(ctx, uri)
+            if (t == null) importError = "На картинке не нашёлся QR-код" else importText = t
+        }
+    }
     var colorFor by remember { mutableStateOf<String?>(null) }
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
@@ -289,6 +302,15 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
         Section("Расписание") {
             Text(data.schedule.title, style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(onClick = { shareOpen = true }, modifier = Modifier.weight(1f)) { Text("Поделиться") }
+                OutlinedButton(onClick = { importOpen = true }, modifier = Modifier.weight(1f)) { Text("Вставить код") }
+            }
+            Text(
+                "Код и QR передают только уроки, кабинеты и звонки — без домашки, оценок и заметок.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+            )
             FilledTonalButton(onClick = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Загрузить с фото")
             }
@@ -379,6 +401,77 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
             Spacer(Modifier.height(12.dp))
             FilledTonalButton(onClick = { reportOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("Сообщить об ошибке") }
         }
+    }
+
+    if (shareOpen) {
+        val code = remember(data.schedule) { ru.raspis.app.share.ScheduleShare.encode(data.schedule) }
+        val qr = remember(code) { ru.raspis.app.share.ScheduleShare.qr(code).asImageBitmap() }
+        AlertDialog(
+            onDismissRequest = { shareOpen = false },
+            title = { Text("Поделиться расписанием") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    androidx.compose.foundation.Image(qr, "QR-код расписания", modifier = Modifier.fillMaxWidth().aspectRatio(1f))
+                    Text(
+                        "Друг открывает «Звонок» → «Вставить код» и выбирает скриншот этого QR или вставляет код из сообщения.",
+                        style = MaterialTheme.typography.bodySmall, color = LocalMono.current.dim, modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    shareOpen = false
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, ru.raspis.app.share.ScheduleShare.shareText(code, data.schedule.title))
+                    ctx.startActivity(Intent.createChooser(send, "Отправить расписание").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }) { Text("Отправить код") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Расписание", code))
+                    android.widget.Toast.makeText(ctx, "Код скопирован", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Копировать") }
+            },
+        )
+    }
+
+    if (importOpen) {
+        LaunchedEffect(Unit) {
+            if (importText.isBlank()) {
+                val clip = ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+                val t = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+                if (t.contains("ZVONOK1:")) importText = t
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { importOpen = false; importText = ""; importError = null },
+            title = { Text("Вставить расписание") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = importText, onValueChange = { importText = it; importError = null },
+                        modifier = Modifier.fillMaxWidth(), maxLines = 4,
+                        placeholder = { Text("Вставь сообщение с кодом ZVONOK1:…") },
+                    )
+                    TextButton(onClick = { pickQr.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        Text("Выбрать фото или скрин с QR")
+                    }
+                    importError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val sch = ru.raspis.app.share.ScheduleShare.decode(importText)
+                    if (sch == null) importError = "Не похоже на код расписания"
+                    else {
+                        importOpen = false; importText = ""; importError = null
+                        onEdit(EditorRequest(sch, fromPhoto = false))
+                    }
+                }) { Text("Проверить и сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { importOpen = false; importText = ""; importError = null }) { Text("Отмена") } },
+        )
     }
 
     if (reportOpen) {

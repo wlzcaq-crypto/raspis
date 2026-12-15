@@ -26,6 +26,8 @@ data class OpenRequest(
     val date: LocalDate? = null,
     val lessonNo: Int? = null,
     val tab: String? = null,
+    /** Код расписания, присланный через «Поделиться». */
+    val importCode: String? = null,
     val nonce: Long = System.nanoTime(),
 )
 
@@ -73,6 +75,7 @@ class MainActivity : ComponentActivity() {
         val date = intent.getStringExtra(EXTRA_DATE)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val no = intent.getIntExtra(EXTRA_LESSON, 0).takeIf { it > 0 }
         val tab = intent.getStringExtra(EXTRA_TAB)
-        if (date != null || tab != null) requests.value = OpenRequest(date, no, tab)
+        val shared = if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.contains("ZVONOK1:") } else null
+        if (date != null || tab != null || shared != null) requests.value = OpenRequest(date, no, tab, shared)
     }
 }

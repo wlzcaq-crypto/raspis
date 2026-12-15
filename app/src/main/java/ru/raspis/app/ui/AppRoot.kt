@@ -132,6 +132,11 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
             "settings" -> tab = 3
             "editor" -> editor = EditorRequest(data.schedule, fromPhoto = false)
         }
+        r.importCode?.let { code ->
+            val sch = ru.raspis.app.share.ScheduleShare.decode(code)
+            if (sch != null) editor = EditorRequest(sch, fromPhoto = false)
+            else android.widget.Toast.makeText(ctx, "Не получилось прочитать код расписания", android.widget.Toast.LENGTH_LONG).show()
+        }
         if (r.date != null) {
             tab = 0; focus = r.date to r.nonce
             if (r.lessonNo != null) sheet = SheetTarget(r.date, r.lessonNo, auto = true)
