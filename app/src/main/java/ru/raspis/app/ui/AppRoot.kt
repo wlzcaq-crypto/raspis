@@ -459,6 +459,7 @@ fun HomeworkScreen(data: AppData, onOpen: (LocalDate, Int, Boolean) -> Unit) {
     val weekTodo = inWeek.count { !it.done }
     val overdue = data.homework.filter { h -> !h.done && dateOf(h)?.let { it < today && it < monday } == true }
         .sortedWith(compareBy({ it.date }, { it.lessonNo }))
+    var pick by remember { mutableStateOf(false) }
     var showOverdue by rememberSaveable { mutableStateOf(false) }
     var dragX by remember { mutableStateOf(0f) }
     val m = LocalMono.current
