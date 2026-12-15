@@ -52,7 +52,7 @@ private fun CoroutineScope.check(ctx: Context, st: UpdateState, silent: Boolean)
 
 private fun CoroutineScope.install(ctx: Context, st: UpdateState, rel: Updater.Release) = launch {
     if (!Updater.canInstall(ctx)) {
-        Toast.makeText(ctx, "Разреши установку обновлений для «Расписания» и нажми «Обновить» ещё раз", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, "Разреши установку обновлений для «Звонка» и нажми «Обновить» ещё раз", Toast.LENGTH_LONG).show()
         Updater.openInstallPermission(ctx)
         return@launch
     }
@@ -93,20 +93,28 @@ fun UpdateSection() {
 }
 
 /** Тихая проверка при запуске: если есть новая версия — предложить обновиться. */
+private var lastResumeCheck = 0L
+
 @Composable
 fun AutoUpdatePrompt() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val st = remember { UpdateState() }
-    var dismissed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!BuildConfig.DEBUG && Updater.shouldAutoCheck(ctx)) scope.check(ctx, st, silent = true)
+    var dismissedCode by remember { mutableStateOf(0) }
+    // проверяем при каждом возвращении в приложение, но не чаще раза в 2 минуты
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        val now = System.currentTimeMillis()
+        if (!BuildConfig.DEBUG && now - lastResumeCheck > 2 * 60_000L) {
+            lastResumeCheck = now
+            scope.check(ctx, st, silent = true)
+        }
     }
     val rel = st.available ?: return
-    if (dismissed) return
+    if (dismissedCode >= rel.versionCode) return
+    val dismiss = { dismissedCode = rel.versionCode }
     val p = st.progress
     AlertDialog(
-        onDismissRequest = { if (p == null) dismissed = true },
+        onDismissRequest = { if (p == null) dismiss() },
         title = { Text("Есть обновление") },
         text = {
             Column {
@@ -123,6 +131,6 @@ fun AutoUpdatePrompt() {
         confirmButton = {
             TextButton(enabled = p == null, onClick = { scope.install(ctx, st, rel) }) { Text("Обновить") }
         },
-        dismissButton = { TextButton(enabled = p == null, onClick = { dismissed = true }) { Text("Позже") } },
+        dismissButton = { TextButton(enabled = p == null, onClick = { dismiss() }) { Text("Позже") } },
     )
 }
