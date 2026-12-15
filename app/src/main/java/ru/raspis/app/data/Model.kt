@@ -72,7 +72,7 @@ data class Holiday(
 
 @Serializable
 data class AppData(
-    val schedule: Schedule = DefaultSchedule.value,
+    val schedule: Schedule = EmptySchedule.value,
     val homework: List<Homework> = emptyList(),
     val holidays: List<Holiday> = SpbHolidays2026,
     /** Предмет -> индекс цвета в палитре. */
@@ -95,6 +95,10 @@ data class AppData(
     /** Вечером напоминать о несделанной домашке на завтра. */
     val eveningHwEnabled: Boolean = true,
     val eveningHwMinute: Int = 19 * 60,
+    /** Своя норма оценок за полугодие по предметам (иначе считается по урокам в неделю). */
+    val gradeNorms: Map<String, Int> = emptyMap(),
+    /** Как считать норму оценок: half — полугодие, quarter — четверть, off — не показывать. */
+    val gradePeriod: String = "half",
     /** Сколько раз применялись встроенные пресеты (каникулы и т.п.). */
     val presetVersion: Int = 0,
 )
@@ -108,6 +112,17 @@ val SpbHolidays2026 = listOf(
 )
 
 private fun t(h: Int, m: Int) = h * 60 + m
+
+/** Пустое расписание для новых пользователей: обычные звонки СПб, уроков нет. */
+object EmptySchedule {
+    val value: Schedule get() = Schedule(
+        title = "Моё расписание",
+        bells = DefaultSchedule.value.bells,
+        days = List(6) { List(DefaultSchedule.value.bells.size) { Lesson() } },
+    )
+}
+
+val Schedule.isBlank: Boolean get() = days.all { d -> d.all { it.isEmpty } }
 
 object DefaultSchedule {
     private val bells = listOf(

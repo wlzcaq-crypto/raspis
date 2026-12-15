@@ -75,9 +75,18 @@ object MySchoolApi {
 
     class Expired : Exception("Вход в «Мою школу» истёк — войди через Госуслуги заново")
 
-    suspend fun fetch(ctx: Context): JsonElement = withContext(Dispatchers.IO) {
-        val cookie = cookies(ctx) ?: throw Expired()
-        val body = buildBody(requests(ctx)) ?: throw IllegalStateException("Открой на сайте дневник ученика, чтобы я понял, чей он")
+    /** Тело запроса сайта, но с hash = null — чтобы сервер отдал полный снимок, а не «без изменений». */
+    private fun withoutHash(body: String): String? = runCatching {
+        val arr = json.parseToJsonElement(body) as? JsonArray ?: return null
+        buildJsonArray {
+            for (o in arr) {
+                val obj = o as? JsonObject ?: continue
+                add(JsonObject(obj.toMutableMap().apply { put("hash", JsonNull); remove("prev_hash") }))
+            }
+        }.toString()
+    }.getOrNull()
+
+    private suspend fun post(cookie: String, body: String): Pair<Int, String?> {
         repeat(6) { attempt ->
             val c = (URL(DATAMART).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"; doOutput = true
@@ -92,17 +101,41 @@ object MySchoolApi {
             }
             try {
                 c.outputStream.use { it.write(body.toByteArray()) }
-                when (val code = c.responseCode) {
-                    200 -> return@withContext json.parseToJsonElement(c.inputStream.bufferedReader().readText())
-                    202 -> delay(1500L * (attempt + 1))
-                    401, 403, in 300..399 -> throw Expired()
-                    else -> throw IllegalStateException("«Моя школа» ответила ошибкой $code")
-                }
+                val code = c.responseCode
+                if (code == 202) { delay(1500L * (attempt + 1)); return@repeat }
+                val text = if (code == 200) c.inputStream.bufferedReader().readText() else null
+                return code to text
             } finally {
                 c.disconnect()
             }
         }
-        throw IllegalStateException("«Моя школа» долго готовит данные, попробую позже")
+        return 202 to null
+    }
+
+    /**
+     * Сначала повторяем запросы ровно так, как их делал сам сайт (так сервер точно их примет),
+     * потом — свой запрос по найденному ученику. Возвращает все успешные ответы.
+     */
+    suspend fun fetch(ctx: Context): List<JsonElement> = withContext(Dispatchers.IO) {
+        val cookie = cookies(ctx) ?: throw Expired()
+        val bodies = (requests(ctx).mapNotNull(::withoutHash) + listOfNotNull(buildBody(requests(ctx)))).distinct()
+        if (bodies.isEmpty()) throw IllegalStateException("Открой на сайте «Дневник» ученика и нажми «Готово» — так я пойму, чей дневник смотреть")
+        val ok = mutableListOf<JsonElement>()
+        val codes = mutableListOf<Int>()
+        for (b in bodies) {
+            val (code, text) = post(cookie, b)
+            codes += code
+            if (code == 401 || code == 403 || code in 300..399) throw Expired()
+            if (code == 200 && text != null) runCatching { ok += json.parseToJsonElement(text) }
+        }
+        ru.raspis.app.report.BugReport.log(ctx, "Моя школа: запросов ${bodies.size}, ответы ${codes.joinToString(",")}")
+        if (ok.isEmpty()) {
+            throw IllegalStateException(
+                if (codes.all { it == 400 }) "«Моя школа» не приняла запрос (ошибка 400). Войди заново и на сайте открой «Дневник» и «Домашние задания», потом «Готово»."
+                else "«Моя школа» ответила ошибкой ${codes.lastOrNull()}",
+            )
+        }
+        ok
     }
 
     // ---------- разбор ----------

@@ -17,7 +17,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 class LogicTest {
-    private val data = AppData()
+    private val data = AppData(schedule = DefaultSchedule.value)
     private val mon = LocalDate.of(2026, 12, 14) // понедельник
     private fun at(d: LocalDate, h: Int, m: Int) = d.atTime(h, m)
 

@@ -118,8 +118,12 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     var addHoliday by remember { mutableStateOf(false) }
     var reportOpen by remember { mutableStateOf(false) }
+    var pickEvening by remember { mutableStateOf(false) }
+    var showNews by remember { mutableStateOf(false) }
+    if (showNews) WhatsNewDialog { showNews = false }
     val calendarPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.all { it }) Repo.update(ctx) { it.copy(lockCalendar = true) }
         else Toast.makeText(ctx, "Без доступа к календарю уроки туда не добавить", Toast.LENGTH_LONG).show()
@@ -298,9 +302,21 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
             Spacer(Modifier.height(8.dp))
             SwitchRow(
                 "Вечером напомнить про домашку",
-                "В 19:00, если на завтра есть несделанное",
+                "В ${ru.raspis.app.data.fmtTime(data.eveningHwMinute)}, если на завтра есть несделанное",
                 data.eveningHwEnabled,
             ) { on -> Repo.update(ctx) { it.copy(eveningHwEnabled = on) } }
+            if (data.eveningHwEnabled) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    for (h in listOf(17, 18, 19, 20, 21)) {
+                        FilterChip(
+                            selected = data.eveningHwMinute == h * 60,
+                            onClick = { Repo.update(ctx) { it.copy(eveningHwMinute = h * 60) } },
+                            label = { Text("$h:00") },
+                        )
+                    }
+                }
+                TextButton(onClick = { pickEvening = true }) { Text("Другое время…") }
+            }
         }
 
         Section("Каникулы") {
@@ -347,7 +363,10 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             SwitchRow("Учёба в субботу", null, data.showSaturday) { on -> Repo.update(ctx) { it.copy(showSaturday = on) } }
-            TextButton(onClick = { confirmReset = true }) { Text("Вернуть шаблон 10В") }
+            Row {
+                TextButton(onClick = { confirmReset = true }) { Text("Пример: 10В, школа 478") }
+                TextButton(onClick = { confirmClear = true }) { Text("Очистить") }
+            }
         }
 
         Section("Бэкап") {
@@ -414,11 +433,14 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
             }
         }
 
-        Section("Обновления") { UpdateSection() }
+        Section("Обновления") {
+            UpdateSection()
+            TextButton(onClick = { showNews = true }) { Text("Что нового в этой версии") }
+        }
 
         Section("Что-то не работает?") {
             Text(
-                "Опиши, что случилось — откроется готовая задача на GitHub с версией, моделью телефона и последними ошибками. Скрин можно прикрепить прямо там. Пароли, домашка и оценки в отчёт не попадают.",
+                "Опиши, что случилось — получится готовый отчёт с версией, моделью телефона и последними ошибками. Отправь его куда удобно (Telegram, почта, чат с Claude) — входить никуда не нужно. Пароли, домашка и оценки в отчёт не попадают.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(12.dp))
@@ -509,7 +531,7 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
                         minLines = 3, placeholder = { Text("Что делал и что пошло не так") },
                     )
                     Text(
-                        "Откроется GitHub (нужно войти в аккаунт GitHub), нажми там «Create» / «Создать».",
+                        "«Отправить» — через любое приложение, без входа. «GitHub» — если есть аккаунт GitHub.",
                         style = MaterialTheme.typography.bodySmall, color = LocalMono.current.dim, modifier = Modifier.padding(top = 8.dp),
                     )
                 }
@@ -517,10 +539,15 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     reportOpen = false
-                    ru.raspis.app.report.BugReport.open(ctx, text, ru.raspis.app.report.BugReport.pendingCrash(ctx))
-                }) { Text("Открыть") }
+                    ru.raspis.app.report.BugReport.share(ctx, text, ru.raspis.app.report.BugReport.pendingCrash(ctx))
+                }) { Text("Отправить") }
             },
-            dismissButton = { TextButton(onClick = { reportOpen = false }) { Text("Отмена") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    reportOpen = false
+                    ru.raspis.app.report.BugReport.open(ctx, text, ru.raspis.app.report.BugReport.pendingCrash(ctx))
+                }) { Text("GitHub") }
+            },
         )
     }
 
@@ -552,10 +579,38 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
         )
     }
 
+    if (pickEvening) {
+        val tp = androidx.compose.material3.rememberTimePickerState(
+            initialHour = data.eveningHwMinute / 60, initialMinute = data.eveningHwMinute % 60, is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { pickEvening = false },
+            title = { Text("Во сколько напоминать") },
+            text = { androidx.compose.material3.TimePicker(tp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickEvening = false
+                    Repo.update(ctx) { it.copy(eveningHwMinute = tp.hour * 60 + tp.minute) }
+                }) { Text("Готово") }
+            },
+            dismissButton = { TextButton(onClick = { pickEvening = false }) { Text("Отмена") } },
+        )
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Очистить расписание?") },
+            text = { Text("Уроки удалятся, звонки останутся. Домашка и оценки не пропадут.") },
+            confirmButton = { TextButton(onClick = { confirmClear = false; Repo.update(ctx) { it.copy(schedule = ru.raspis.app.data.EmptySchedule.value) } }) { Text("Очистить") } },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Отмена") } },
+        )
+    }
+
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("Вернуть шаблон?") },
+            title = { Text("Загрузить пример?") },
             text = { Text("Текущее расписание заменится на 10В, 1-я четверть. Домашка останется.") },
             confirmButton = { TextButton(onClick = { confirmReset = false; Repo.update(ctx) { it.copy(schedule = DefaultSchedule.value) } }) { Text("Вернуть") } },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Отмена") } },

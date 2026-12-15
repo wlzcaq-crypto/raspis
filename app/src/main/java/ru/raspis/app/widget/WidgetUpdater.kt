@@ -26,12 +26,17 @@ object WidgetUpdater {
     suspend fun updateNow(ctx: Context) {
         tick.value = System.currentTimeMillis()
         val hasWidgets = runCatching {
-            GlanceAppWidgetManager(ctx).getGlanceIds(ScheduleWidget::class.java).isNotEmpty()
+            val m = GlanceAppWidgetManager(ctx)
+            m.getGlanceIds(ScheduleWidget::class.java).isNotEmpty() ||
+                m.getGlanceIds(NextLessonWidget::class.java).isNotEmpty() ||
+                m.getGlanceIds(HomeworkWidget::class.java).isNotEmpty()
         }.getOrDefault(true)
         if (!hasWidgets) {
             cancel(ctx); return
         }
         ScheduleWidget().updateAll(ctx)
+        NextLessonWidget().updateAll(ctx)
+        HomeworkWidget().updateAll(ctx)
         scheduleNext(ctx)
     }
 

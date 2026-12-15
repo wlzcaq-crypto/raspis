@@ -36,7 +36,12 @@ object Repo {
         state?.let { return it }
         val loaded = runCatching {
             val f = file(ctx)
-            if (f.exists()) json.decodeFromString(AppData.serializer(), f.readText()) else null
+            if (f.exists()) {
+                val text = f.readText()
+                val d = json.decodeFromString(AppData.serializer(), text)
+                // Раньше по умолчанию стояло 10В — у старых установок без сохранённого расписания оставляем его
+                if (!text.contains("\"schedule\"")) d.copy(schedule = DefaultSchedule.value) else d
+            } else null
         }.getOrNull() ?: AppData()
         var fixed = loaded.copy(schedule = loaded.schedule.normalized())
         // Однократно добавляем каникулы СПб тем, у кого их ещё нет

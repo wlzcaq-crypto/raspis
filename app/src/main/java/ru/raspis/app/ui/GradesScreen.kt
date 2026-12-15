@@ -67,7 +67,8 @@ fun GradesScreen(data: AppData) {
     var syncing by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var openGrade by remember { mutableStateOf<Grade?>(null) }
-    val norms = remember(data.schedule, st.grades) { GradeNorms.compute(data, st.grades, AppClock.today()) }
+    var editNorm by remember { mutableStateOf<GradeNorms.Norm?>(null) }
+    val norms = remember(data.schedule, data.gradeNorms, st.grades) { GradeNorms.compute(data, st.grades, AppClock.today()) }
     val connected = remember(st) { DiarySync.isConnected(ctx) }
     val loginSpb = { ctx.startActivity(DiaryLoginActivity.intent(ctx, DiarySync.SRC_SPB)) }
     val loginMySchool = { ctx.startActivity(DiaryLoginActivity.intent(ctx, DiarySync.SRC_MYSCHOOL)) }
@@ -175,7 +176,7 @@ fun GradesScreen(data: AppData) {
                 MonoCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         lacking.forEach { n ->
-                            Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().clickable { editNorm = n }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 GlowDot(subjectColor(data, n.subject), 7.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text(n.subject, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -185,7 +186,7 @@ fun GradesScreen(data: AppData) {
                             }
                         }
                         Text(
-                            "Минимум для оценки за полугодие: 6 отметок при 1–2 уроках в неделю, 10 — при 3 и больше (как в положениях школ СПб; точную цифру твоей школы можно уточнить у классного). До конца полугодия ${norms.firstOrNull()?.daysLeft ?: 0} дн.",
+                            "По умолчанию за полугодие: 6 отметок при 1 уроке в неделю, 12 — при 2 и больше (за четверть вдвое меньше). Если в школе сказали другое — нажми на предмет и поставь своё число. Осталось ${norms.firstOrNull()?.daysLeft ?: 0} дн.",
                             style = MaterialTheme.typography.bodySmall, color = m.faint, modifier = Modifier.padding(top = 6.dp),
                         )
                     }
@@ -194,7 +195,7 @@ fun GradesScreen(data: AppData) {
         }
         items(bySubject, key = { "s_" + it.first }) { (subj, list) ->
             val n = norms.firstOrNull { ru.raspis.app.diary.SubjectMatch.matches(it.subject, subj) }
-            SubjectGrades(data, subj, list, n) { openGrade = it }
+            SubjectGrades(data, subj, list, n, onNorm = { editNorm = n }) { openGrade = it }
         }
 
         val today = AppClock.today()
@@ -223,6 +224,16 @@ fun GradesScreen(data: AppData) {
         }
 
         item {
+            Column(Modifier.padding(top = 12.dp, start = 4.dp)) {
+                Text("Сколько оценок не хватает — считать", style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    listOf("half" to "За полугодие", "quarter" to "За четверть", "off" to "Не показывать").forEach { (k, label) ->
+                        MonoPill(label, data.gradePeriod == k) { ru.raspis.app.data.Repo.update(ctx) { it.copy(gradePeriod = k) } }
+                    }
+                }
+            }
+        }
+        item {
             TextButton(onClick = { confirmLogout = true }, modifier = Modifier.padding(top = 12.dp)) { Text("Отключить дневник") }
         }
     }
@@ -240,6 +251,38 @@ fun GradesScreen(data: AppData) {
                 }
             },
             confirmButton = { TextButton(onClick = { openGrade = null }) { Text("Ок") } },
+        )
+    }
+
+    editNorm?.let { n ->
+        var value by remember(n.subject) { mutableStateOf(n.need.toString()) }
+        AlertDialog(
+            onDismissRequest = { editNorm = null },
+            title = { Text("Норма: ${n.subject}") },
+            text = {
+                Column {
+                    Text("Сколько отметок нужно за полугодие. Уроков в неделю: ${n.perWeek}.", color = m.dim)
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = value, onValueChange = { v -> value = v.filter { it.isDigit() }.take(2) },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val v = value.toIntOrNull()
+                    if (v != null && v > 0) ru.raspis.app.data.Repo.update(ctx) { it.copy(gradeNorms = it.gradeNorms + (n.subject to v)) }
+                    editNorm = null
+                }) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    ru.raspis.app.data.Repo.update(ctx) { it.copy(gradeNorms = it.gradeNorms - n.subject) }
+                    editNorm = null
+                }) { Text("По умолчанию") }
+            },
         )
     }
 
@@ -262,7 +305,7 @@ private fun syncText(ms: Long): String {
 }
 
 @Composable
-private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>, norm: GradeNorms.Norm?, onGrade: (Grade) -> Unit) {
+private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>, norm: GradeNorms.Norm?, onNorm: () -> Unit, onGrade: (Grade) -> Unit) {
     val m = LocalMono.current
     val avg = DiarySync.average(list)
     MonoCard(Modifier.fillMaxWidth()) {
@@ -280,7 +323,7 @@ private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>, nor
                     "${norm.periodName}: ${norm.have} из ${norm.need}" + if (norm.missing > 0) " · не хватает ${norm.missing}" else " · норма есть",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (norm.missing > 0) MaterialTheme.colorScheme.error else m.dim,
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier.padding(top = 8.dp).clickable(onClick = onNorm),
                 )
             }
         }
@@ -306,21 +349,36 @@ private fun GradeChip(g: Grade, onClick: () -> Unit) {
 
 /**
  * Минимум отметок за полугодие (10–11 классы аттестуются по полугодиям).
- * Как в положениях о текущем контроле школ СПб (напр. ГБОУ СОШ №617, п. 4.2):
- * 1–2 урока в неделю — не менее 6 отметок, 3 и больше — не менее 10.
+ * По умолчанию: 1 урок в неделю — 6 отметок, 2 и больше — 12 (так говорят в школе 478 про историю
+ * и обществознание по 2 урока). Для любого предмета норму можно поменять вручную.
  */
 object GradeNorms {
-    fun needFor(perWeek: Int) = if (perWeek <= 2) 6 else 10
+    fun needFor(perWeek: Int) = if (perWeek <= 1) 6 else 12
 
     data class Norm(val subject: String, val perWeek: Int, val need: Int, val have: Int, val periodName: String, val daysLeft: Int) {
         val missing get() = (need - have).coerceAtLeast(0)
     }
 
     fun compute(data: AppData, grades: List<Grade>, today: LocalDate): List<Norm> {
+        if (data.gradePeriod == "off") return emptyList()
+        val quarter = data.gradePeriod == "quarter"
         val firstHalf = today.monthValue >= 8
-        val start = if (firstHalf) LocalDate.of(today.year, 9, 1) else LocalDate.of(today.year, 1, 1)
-        val end = if (firstHalf) LocalDate.of(today.year, 12, 30) else LocalDate.of(today.year, 5, 26)
-        val name = if (firstHalf) "1-е полугодие" else "2-е полугодие"
+        var start = if (firstHalf) LocalDate.of(today.year, 9, 1) else LocalDate.of(today.year, 1, 1)
+        var end = if (firstHalf) LocalDate.of(today.year, 12, 30) else LocalDate.of(today.year, 5, 26)
+        var name = if (firstHalf) "1-е полугодие" else "2-е полугодие"
+        if (quarter) {
+            // четверти — промежутки между каникулами
+            val hol = data.holidays.mapNotNull { h -> runCatching { LocalDate.parse(h.start) to LocalDate.parse(h.end) }.getOrNull() }.sortedBy { it.first }
+            hol.lastOrNull { it.second < today && it.second >= start.minusDays(1) }?.let { start = it.second.plusDays(1) }
+            hol.firstOrNull { it.first > today && it.first <= end.plusDays(14) }?.let { end = it.first.minusDays(1) }
+            val month = start.monthValue
+            name = when {
+                month in 8..10 -> "1-я четверть"
+                month in 11..12 -> "2-я четверть"
+                month in 1..3 -> "3-я четверть"
+                else -> "4-я четверть"
+            }
+        }
         val days = if (data.showSaturday) 6 else 5
         val perWeek = linkedMapOf<String, Int>()
         data.schedule.days.take(days).flatten().filter { !it.isEmpty }.forEach { perWeek[it.subject.trim()] = (perWeek[it.subject.trim()] ?: 0) + 1 }
@@ -331,7 +389,8 @@ object GradeNorms {
         val skip = setOf("рв", "разговоры о важном", "профориентация", "ип", "индивидуальный проект")
         return perWeek.filter { ru.raspis.app.diary.SubjectMatch.norm(it.key) !in skip }.map { (subj, n) ->
             val have = inPeriod.count { ru.raspis.app.diary.SubjectMatch.matches(subj, it.subject) }
-            Norm(subj, n, needFor(n), have, name, left)
+            val def = needFor(n).let { if (quarter) it / 2 else it }
+            Norm(subj, n, data.gradeNorms[subj] ?: def, have, name, left)
         }
     }
 }

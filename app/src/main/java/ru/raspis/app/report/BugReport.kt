@@ -80,6 +80,21 @@ object BugReport {
         return sb.toString()
     }
 
+    /**
+     * Без входа куда-либо: отчёт текстом через «Поделиться» — в Telegram, ВК, почту
+     * или прямо в чат с Claude. Скриншот можно приложить там же.
+     */
+    fun share(ctx: Context, description: String, crash: String? = null) {
+        val text = "Отчёт об ошибке «Звонок»\n\n" + buildBody(ctx, description, crash)
+            .replace("<details><summary>", "").replace("</summary>", "").replace("</details>", "")
+            .replace("```", "").replace("### ", "").replace("_Скриншот можно перетащить прямо сюда, в это поле._\n\n", "")
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "Звонок: отчёт об ошибке")
+            .putExtra(Intent.EXTRA_TEXT, text.take(60_000))
+        ctx.startActivity(Intent.createChooser(send, "Отправить отчёт").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (crash != null) clearCrash(ctx)
+    }
+
     /** Открывает в браузере новую задачу на GitHub с заполненным текстом. */
     fun open(ctx: Context, description: String, crash: String? = null) {
         val title = (if (crash != null) "Вылет: " else "Ошибка: ") + description.lineSequence().firstOrNull().orEmpty().take(70).ifBlank { "без описания" }

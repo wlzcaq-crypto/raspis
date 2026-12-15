@@ -87,14 +87,14 @@ class ScheduleWidgetReceiver : GlanceAppWidgetReceiver() {
     }
 }
 
-private val KDate = ActionParameters.Key<String>(MainActivity.EXTRA_DATE)
-private val KLesson = ActionParameters.Key<Int>(MainActivity.EXTRA_LESSON)
-private val KTab = ActionParameters.Key<String>(MainActivity.EXTRA_TAB)
+internal val KDate = ActionParameters.Key<String>(MainActivity.EXTRA_DATE)
+internal val KLesson = ActionParameters.Key<Int>(MainActivity.EXTRA_LESSON)
+internal val KTab = ActionParameters.Key<String>(MainActivity.EXTRA_TAB)
 
-private fun openApp(): Action = actionStartActivity<MainActivity>()
-private fun openLesson(s: Slot): Action =
+internal fun openApp(): Action = actionStartActivity<MainActivity>()
+internal fun openLesson(s: Slot): Action =
     actionStartActivity<MainActivity>(actionParametersOf(KDate to s.date.toString(), KLesson to s.no))
-private fun openHomework(): Action = actionStartActivity<MainActivity>(actionParametersOf(KTab to "hw"))
+internal fun openHomework(): Action = actionStartActivity<MainActivity>(actionParametersOf(KTab to "hw"))
 
 class ScheduleWidget : GlanceAppWidget() {
 
@@ -125,7 +125,7 @@ class ScheduleWidget : GlanceAppWidget() {
 // ---------- общие кусочки ----------
 
 /** Монохромные цвета виджета (день / ночь). */
-private object W {
+internal object W {
     private fun c(day: Long, night: Long) = DayNightColor(day = Color(day), night = Color(night))
     val text = c(0xFF0A0A0A, 0xFFF5F5F5)
     val dim = c(0xFF6B6B6B, 0xFF8A8A8A)
@@ -137,16 +137,16 @@ private object W {
     val heroTrack = c(0x33FFFFFF, 0x26000000)
 }
 
-private fun subjectColor(data: AppData, subject: String): ColorProvider =
+internal fun subjectColor(data: AppData, subject: String): ColorProvider =
     DayNightColor(day = Color(Palette.light(data, subject)), night = Color(Palette.dark(data, subject)))
 
 @Composable
-private fun ColorBar(color: ColorProvider, height: Int) {
+internal fun ColorBar(color: ColorProvider, height: Int) {
     Box(GlanceModifier.width(3.dp).height(height.dp).cornerRadius(2.dp).background(color)) {}
 }
 
 @Composable
-private fun T(
+internal fun T(
     text: String,
     size: Int,
     color: ColorProvider = W.text,
@@ -171,9 +171,9 @@ private fun T(
     )
 }
 
-private fun roomText(s: Slot) = s.lesson.room.ifBlank { "" }
+internal fun roomText(s: Slot) = s.lesson.room.ifBlank { "" }
 
-private fun withRoom(s: Slot) =
+internal fun withRoom(s: Slot) =
     if (s.lesson.room.isBlank()) s.lesson.subject else "${s.lesson.subject} · ${s.lesson.room}"
 
 private fun headerTitle(v: DayView): String {
@@ -225,9 +225,9 @@ private fun Empty(v: DayView) {
 }
 
 /** Главная строка состояния: что сейчас / что дальше. */
-private data class Headline(val slot: Slot, val title: String, val sub: String)
+internal data class Headline(val slot: Slot, val title: String, val sub: String)
 
-private fun headline(v: DayView): Headline? = when (val s = v.now) {
+internal fun headline(v: DayView): Headline? = when (val s = v.now) {
     is NowState.InLesson -> Headline(
         s.slot, withRoom(s.slot),
         "ещё ${fmtDuration(s.minutesLeft)}" + (s.next?.let { " · далее ${it.lesson.subject}" } ?: " · последний урок"),

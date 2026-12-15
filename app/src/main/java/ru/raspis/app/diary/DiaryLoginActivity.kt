@@ -187,6 +187,7 @@ class DiaryLoginActivity : ComponentActivity() {
         hint.text = "Синхронизирую…"
         val req = requests.toList()
         val res = responses.toList()
+        ru.raspis.app.report.BugReport.log(this, "Моя школа: вход, перехвачено запросов ${req.size}, ответов ${res.size}, hook=${WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)}")
         lifecycleScope.launch {
             val err = DiarySync.onMySchoolLoggedIn(applicationContext, cookies, req, res)
             Toast.makeText(applicationContext, err ?: "«Моя школа» подключена", Toast.LENGTH_LONG).show()

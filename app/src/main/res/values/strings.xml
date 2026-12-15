@@ -2,4 +2,8 @@
     <string name="app_name">Звонок</string>
     <string name="widget_name">Звонок · уроки</string>
     <string name="widget_description">Текущий урок, следующий урок и весь день. Растягивается.</string>
+    <string name="widget_next_name">Звонок · следующий урок</string>
+    <string name="widget_next_description">Крупный отсчёт до звонка и следующий урок с кабинетом.</string>
+    <string name="widget_hw_name">Звонок · домашка</string>
+    <string name="widget_hw_description">Несделанная домашка по датам.</string>
 </resources>

@@ -53,7 +53,8 @@ class DemoActivity : Activity() {
 
     private fun seed() {
         val today = AppClock.today()
-        Repo.update(this) { d ->
+        Repo.update(this) { d0 ->
+            val d = if (d0.schedule.days.all { day -> day.all { it.isEmpty } }) d0.copy(schedule = ru.raspis.app.data.DefaultSchedule.value) else d0
             if (d.homework.isNotEmpty()) d else d.copy(
                 homework = listOf(
                     Homework(1, today.toString(), 5, "Алгебра", "№ 245, 247, 251 (б)"),

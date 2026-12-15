@@ -144,13 +144,15 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
         requests.value = null
     }
 
+    var whatsNew by remember { mutableStateOf(WhatsNew.shouldShow(ctx)) }
+    if (whatsNew) WhatsNewDialog { WhatsNew.markSeen(ctx); whatsNew = false }
     var crash by remember { mutableStateOf(ru.raspis.app.report.BugReport.pendingCrash(ctx)) }
     crash?.let { c ->
         AlertDialog(
             onDismissRequest = { ru.raspis.app.report.BugReport.clearCrash(ctx); crash = null },
             title = { Text("Приложение вылетело") },
-            text = { Text("Прости! Отправь отчёт — откроется GitHub с готовым текстом ошибки, я по нему исправлю.") },
-            confirmButton = { TextButton(onClick = { crash = null; ru.raspis.app.report.BugReport.open(ctx, "Приложение вылетело", c) }) { Text("Отправить") } },
+            text = { Text("Прости! Отправь отчёт куда удобно (Telegram, почта, чат с Claude) — входить никуда не нужно. По нему исправлю.") },
+            confirmButton = { TextButton(onClick = { crash = null; ru.raspis.app.report.BugReport.share(ctx, "Приложение вылетело", c) }) { Text("Отправить") } },
             dismissButton = { TextButton(onClick = { ru.raspis.app.report.BugReport.clearCrash(ctx); crash = null }) { Text("Не надо") } },
         )
     }
@@ -165,7 +167,11 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
     MonoBackground {
         Box(Modifier.fillMaxSize().statusBarsPadding()) {
             when (tab) {
-                0 -> ScheduleScreen(data, focus) { s -> sheet = SheetTarget(s.date, s.no, auto = true) }
+                0 -> ScheduleScreen(
+                    data, focus,
+                    onManual = { editor = EditorRequest(data.schedule, fromPhoto = false) },
+                    onSettings = { tab = 3 },
+                ) { s -> sheet = SheetTarget(s.date, s.no, auto = true) }
                 1 -> HomeworkScreen(data, onOpen = { d, n, auto -> sheet = SheetTarget(d, n, auto) })
                 2 -> GradesScreen(data)
                 else -> SettingsScreen(data, onEdit = { editor = it })
@@ -186,7 +192,13 @@ val BottomBarSpace = 120.dp
 // ================= Расписание =================
 
 @Composable
-fun ScheduleScreen(data: AppData, focus: Pair<LocalDate, Long>?, onLesson: (Slot) -> Unit) {
+fun ScheduleScreen(
+    data: AppData,
+    focus: Pair<LocalDate, Long>?,
+    onManual: () -> Unit = {},
+    onSettings: () -> Unit = {},
+    onLesson: (Slot) -> Unit,
+) {
     val m = LocalMono.current
     val now = rememberNow()
     val initial = remember(focus) { focus?.first ?: DayLogic.view(data, now).date }
@@ -232,7 +244,24 @@ fun ScheduleScreen(data: AppData, focus: Pair<LocalDate, Long>?, onLesson: (Slot
             }
         }
 
-        if (holiday != null) {
+        if (data.schedule.days.all { d -> d.all { it.isEmpty } }) {
+            item {
+                MonoCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(22.dp)) {
+                        Text("Добавь своё расписание", style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Сфотографируй расписание — я распознаю его сам. Или вставь код от одноклассника, или заполни вручную.",
+                            color = m.dim,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Button(onClick = onSettings, modifier = Modifier.fillMaxWidth()) { Text("С фото или по коду") }
+                        Spacer(Modifier.height(6.dp))
+                        androidx.compose.material3.OutlinedButton(onClick = onManual, modifier = Modifier.fillMaxWidth()) { Text("Заполнить вручную") }
+                    }
+                }
+            }
+        } else if (holiday != null) {
             item { InfoCard(holiday.name, "${fmtDate(LocalDate.parse(holiday.start))} – ${fmtDate(LocalDate.parse(holiday.end))}. Отдыхай!") }
         } else if (slots.isEmpty()) {
             item {
