@@ -64,7 +64,7 @@ private fun parseTime(s: String): Int? {
 fun EditorScreen(data: AppData, request: EditorRequest, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val src = remember(request) { request.schedule.normalized() }
-    var title by remember(request) { mutableStateOf(if (request.fromPhoto) data.schedule.title else src.title) }
+    var title by remember(request) { mutableStateOf(if (request.friend) "" else if (request.fromPhoto) data.schedule.title else src.title) }
     val days = remember(request) { src.days.map { it.toMutableStateList() }.toMutableStateList() }
     val starts = remember(request) { src.bells.map { fmtTime(it.start) }.toMutableStateList() }
     val ends = remember(request) { src.bells.map { fmtTime(it.end) }.toMutableStateList() }
@@ -81,16 +81,25 @@ fun EditorScreen(data: AppData, request: EditorRequest, onClose: () -> Unit) {
             }
             Bell(s, e)
         }
+        if (request.friend && title.isBlank()) {
+            Toast.makeText(ctx, "Напиши имя друга", Toast.LENGTH_SHORT).show()
+            return
+        }
         val schedule = Schedule(title.ifBlank { "Моё расписание" }, bells, days.map { it.toList() }).normalized()
-        Repo.update(ctx) { it.copy(schedule = schedule) }
-        Toast.makeText(ctx, "Расписание сохранено", Toast.LENGTH_SHORT).show()
+        if (request.friend) {
+            Repo.update(ctx) { it.copy(friends = it.friends + ru.raspis.app.data.Friend(Repo.newId(), title.trim(), schedule)) }
+            Toast.makeText(ctx, "Друг добавлен — сравнить можно в настройках", Toast.LENGTH_SHORT).show()
+        } else {
+            Repo.update(ctx) { it.copy(schedule = schedule) }
+            Toast.makeText(ctx, "Расписание сохранено", Toast.LENGTH_SHORT).show()
+        }
         onClose()
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (request.fromPhoto) "Проверь расписание" else "Редактор") },
+                title = { Text(if (request.friend) "Расписание друга" else if (request.fromPhoto) "Проверь расписание" else "Редактор") },
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть") } },
                 actions = { TextButton(onClick = { save() }) { Text("Сохранить", fontWeight = FontWeight.Bold) } },
             )
@@ -120,7 +129,7 @@ fun EditorScreen(data: AppData, request: EditorRequest, onClose: () -> Unit) {
                     }
                 }
                 item {
-                    OutlinedTextField(title, { title = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(title, { title = it }, label = { Text(if (request.friend) "Имя друга" else "Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
                 if (tab < 6) {
                     val day = days[tab]

@@ -182,4 +182,26 @@ class LogicTest {
         assertEquals(9 * 60 + 10, o.arrival)
         assertTrue(o.target!!.bell.start >= o.arrival)
     }
+
+    @Test
+    fun ocrWithoutTimesUsesMyBells() {
+        val tpl = DefaultSchedule.value
+        val text = "Понедельник\n1. Алгебра 304\n2. Физика\n3. Литература\nВторник\n1. История\n2. Химия"
+        val r = OcrParser.parseNoTimes(text, tpl)
+        assertEquals(5, r.found)
+        assertEquals("Алгебра", r.schedule.days[0][0].subject)
+        assertEquals("304", r.schedule.days[0][0].room)
+        assertEquals("Химия", r.schedule.days[1][1].subject)
+        assertEquals(tpl.bells[0], r.schedule.bells[0])
+    }
+
+    @Test
+    fun friendCommonBreaks() {
+        val me = DefaultSchedule.value
+        val friend = me.copy(days = me.days.mapIndexed { i, d -> if (i == 0) d.mapIndexed { j, l -> if (j == 1) Lesson() else l } else d })
+        val c = ru.raspis.app.ui.FriendCompare.day(me, friend, 0)
+        // одинаковые звонки → общие перемены есть
+        assertTrue(c.together.isNotEmpty())
+        assertTrue(c.together.all { it.len >= 5 })
+    }
 }

@@ -169,23 +169,41 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
         if (!ok) Toast.makeText(ctx, "Без разрешения уведомления не придут", Toast.LENGTH_LONG).show()
     }
 
-    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            busy = true
-            scope.launch {
-                val res = runCatching { withContext(Dispatchers.Default) { Ocr.recognize(ctx, uri, data.schedule) } }
-                busy = false
-                res.onSuccess { r ->
-                    if (r.found == 0) {
-                        Toast.makeText(ctx, "Не нашёл уроков на фото. Попробуй более чёткое фото или заполни вручную.", Toast.LENGTH_LONG).show()
-                    }
-                    onEdit(EditorRequest(if (r.found == 0) data.schedule else r.schedule, fromPhoto = true, raw = r.raw))
-                }.onFailure {
-                    Toast.makeText(ctx, "Ошибка распознавания: ${it.message}", Toast.LENGTH_LONG).show()
+    var cropUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var cropFriend by remember { mutableStateOf(false) }
+    fun runOcr(uri: android.net.Uri, rect: android.graphics.RectF?, friend: Boolean) {
+        busy = true
+        scope.launch {
+            val res = runCatching { withContext(Dispatchers.Default) { Ocr.recognize(ctx, uri, data.schedule, rect) } }
+            busy = false
+            res.onSuccess { r ->
+                if (r.found == 0) {
+                    Toast.makeText(ctx, "Не нашёл уроков на фото. Попробуй обрезать поточнее или заполни вручную.", Toast.LENGTH_LONG).show()
                 }
+                val empty = data.schedule.copy(days = data.schedule.days.map { d -> d.map { ru.raspis.app.data.Lesson() } })
+                val base = if (r.found > 0) r.schedule else if (friend) empty else data.schedule
+                onEdit(EditorRequest(base, fromPhoto = true, raw = r.raw, friend = friend))
+            }.onFailure {
+                Toast.makeText(ctx, "Ошибка распознавания: ${it.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) { cropFriend = false; cropUri = uri }
+    }
+    val pickFriendPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) { cropFriend = true; cropUri = uri }
+    }
+    cropUri?.let { u ->
+        CropDialog(
+            u, if (cropFriend) "Расписание друга" else "Твоё расписание",
+            onDone = { rect -> cropUri = null; runOcr(u, rect, cropFriend) },
+            onCancel = { cropUri = null },
+        )
+    }
+    var compareWith by remember { mutableStateOf<ru.raspis.app.data.Friend?>(null) }
+    compareWith?.let { f -> FriendCompareDialog(data, f) { compareWith = null } }
+    var importForFriend by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(top = 20.dp, bottom = BottomBarSpace),
@@ -429,6 +447,25 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
             }
         }
 
+        Section("Друзья") {
+            Text("Добавь расписание друга — покажу, когда у вас обоих перемена или окно и кто когда заканчивает.", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(10.dp))
+            data.friends.forEach { f ->
+                FriendRow(f, onOpen = { compareWith = f }) { Repo.update(ctx) { d -> d.copy(friends = d.friends.filterNot { it.id == f.id }) } }
+            }
+            Spacer(Modifier.height(6.dp))
+            FilledTonalButton(onClick = { pickFriendPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Друг по фото расписания")
+            }
+            Text(
+                "Можно обрезать фото до нужного класса. Если на фото нет времени и дней — подгоню под твои звонки.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+            )
+            OutlinedButton(onClick = { importForFriend = true; importOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Друг по коду или QR")
+            }
+        }
+
         Section("Бэкап") {
             Text("Расписание, домашка с фото, заметки, каникулы и настройки в одном архиве. Сохрани его на Google Диск или в облако Samsung, чтобы перенести на новый телефон.", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(12.dp))
@@ -572,11 +609,12 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
                     if (sch == null) importError = "Не похоже на код расписания"
                     else {
                         importOpen = false; importText = ""; importError = null
-                        onEdit(EditorRequest(sch, fromPhoto = false))
+                        onEdit(EditorRequest(sch, fromPhoto = false, friend = importForFriend))
+                        importForFriend = false
                     }
                 }) { Text("Проверить и сохранить") }
             },
-            dismissButton = { TextButton(onClick = { importOpen = false; importText = ""; importError = null }) { Text("Отмена") } },
+            dismissButton = { TextButton(onClick = { importOpen = false; importForFriend = false; importText = ""; importError = null }) { Text("Отмена") } },
         )
     }
 

@@ -68,9 +68,17 @@ object Ocr {
         return out
     }
 
-    fun recognize(ctx: Context, uri: Uri, template: Schedule): OcrParser.Result {
+    /** [crop] — доля картинки (0..1): left, top, right, bottom. */
+    fun recognize(ctx: Context, uri: Uri, template: Schedule, crop: android.graphics.RectF? = null): OcrParser.Result {
         val root = ensureData(ctx)
-        val src = loadBitmap(ctx, uri)
+        val full = loadBitmap(ctx, uri)
+        val src = if (crop == null) full else {
+            val l = (crop.left * full.width).toInt().coerceIn(0, full.width - 1)
+            val t = (crop.top * full.height).toInt().coerceIn(0, full.height - 1)
+            val r = (crop.right * full.width).toInt().coerceIn(l + 1, full.width)
+            val b = (crop.bottom * full.height).toInt().coerceIn(t + 1, full.height)
+            Bitmap.createBitmap(full, l, t, r - l, b - t).also { if (it !== full) full.recycle() }
+        }
         val img = prepare(src)
         if (img !== src) src.recycle()
         val tess = TessBaseAPI()
@@ -89,7 +97,12 @@ object Ocr {
             tess.setImage(img)
             val text2 = tess.getUTF8Text().orEmpty()
             val r2 = OcrParser.parse(text2, template)
-            return if (r2.found > r1.found) r2 else r1
+            val best = if (r2.found > r1.found) r2 else r1
+            if (best.found > 0) return best
+            // на фото нет времени уроков — подгоняем под свою сетку звонков
+            val n1 = OcrParser.parseNoTimes(text2, template)
+            val n2 = OcrParser.parseNoTimes(text1, template)
+            return if (n2.found > n1.found) n2 else n1
         } finally {
             tess.recycle()
             img.recycle()
@@ -157,6 +170,57 @@ object OcrParser {
         )
         val found = schedule.days.sumOf { dl -> dl.count { !it.isEmpty } }
         return Result(schedule, found, text)
+    }
+
+    private val SUBJECTS = listOf(
+        "Русский язык", "Литература", "Алгебра", "Геометрия", "Вероятность и статистика", "Математика", "Информатика",
+        "Физика", "Химия", "Биология", "География", "История", "Обществознание", "Английский язык", "Немецкий язык",
+        "Физкультура", "ОБЗР", "Разговоры о важном", "Индивидуальный проект", "Профориентация", "Астрономия", "Право", "Экономика", "МХК", "Технология", "Музыка", "ИЗО",
+    )
+    private val numPrefix = Regex("""^\s*(\d{1,2})\s*[.)\-:]?\s+""")
+
+    /**
+     * Фото без времени (только уроки): дни — по заголовкам «Понедельник…» или по сбросу нумерации,
+     * время и звонки — из своего расписания. Названия подтягиваются к знакомым предметам.
+     */
+    fun parseNoTimes(text: String, template: Schedule): Result {
+        val known = (template.subjects() + SUBJECTS).distinct()
+        val days = List(6) { mutableMapOf<Int, Lesson>() }
+        var day = -1
+        var no = 0
+        var sawHeader = false
+        for (raw in text.lines()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val low = line.lowercase().replace('ё', 'е')
+            val d = dayKeys.indexOfFirst { low.contains(it) }
+            if (d >= 0 && line.length < 30) { day = d; no = 0; sawHeader = true; continue }
+            if (low.startsWith("врем") || low.startsWith("урок") || low == "№" || Regex("""^\d{1,2}\s*[а-яa-z]$""").matches(low)) continue
+            val m = numPrefix.find(line)
+            val explicit = m?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..12 }
+            var rest = clean(if (m != null) line.substring(m.range.last + 1) else line)
+            if (explicit == null && rest.length < 3) {
+                if (rest.all { it == '-' || it == '—' } && day >= 0) no++ // прочерк — нет урока
+                continue
+            }
+            val next = explicit ?: (no + 1)
+            if (day == -1) day = 0
+            else if (!sawHeader && explicit != null && explicit <= no) day = (day + 1).coerceAtMost(5)
+            no = next
+            val lesson = splitSubjectRoom(rest)
+            if (lesson.subject.count { it.isLetter() } < 2) continue
+            val canon = known.firstOrNull { k -> ru.raspis.app.diary.SubjectMatch.matches(k, lesson.subject) }
+            days[day][no] = if (canon != null) lesson.copy(subject = canon) else lesson
+        }
+        val maxNo = days.maxOf { it.keys.maxOrNull() ?: 0 }
+        if (maxNo == 0) return Result(template, 0, text)
+        val bells = (1..maxNo).map { n -> template.bells.getOrNull(n - 1) ?: Bell(8 * 60 + (n - 1) * 50, 8 * 60 + (n - 1) * 50 + 40) }
+        val schedule = Schedule(
+            title = "Расписание",
+            bells = bells,
+            days = (0 until 6).map { d -> (1..maxNo).map { days[d][it] ?: Lesson() } },
+        )
+        return Result(schedule, schedule.days.sumOf { dl -> dl.count { !it.isEmpty } }, text)
     }
 
     private fun clean(s: String): String =

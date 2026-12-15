@@ -114,7 +114,7 @@ fun rememberNow(): LocalDateTime {
 data class SheetTarget(val date: LocalDate, val no: Int, val auto: Boolean)
 
 /** Полноэкранный редактор: ручная правка или проверка распознанного фото. */
-data class EditorRequest(val schedule: Schedule, val fromPhoto: Boolean, val raw: String = "")
+data class EditorRequest(val schedule: Schedule, val fromPhoto: Boolean, val raw: String = "", val friend: Boolean = false)
 
 @Composable
 fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
