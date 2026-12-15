@@ -309,7 +309,7 @@ object HwExtract {
         }
         val lines = text.lines().map { it.trim() }.filter { it.length > 3 }
         val wordy = lines.filter { l -> keywords.any { l.lowercase().replace('ё', 'е').contains(it) } }
-            .filter { l -> parts.none { p -> l.contains(p.substringAfter(' ')) } || l.length > 25 }
+            .filter { l -> parts.none { p -> l.contains(p.substringAfter(' ')) } }
         val out = (parts + wordy).distinct()
         if (out.isNotEmpty()) return out.joinToString("; ")
         return lines.joinToString(" ").take(300)
