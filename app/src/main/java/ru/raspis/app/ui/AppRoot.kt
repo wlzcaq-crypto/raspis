@@ -139,6 +139,17 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
         requests.value = null
     }
 
+    var crash by remember { mutableStateOf(ru.raspis.app.report.BugReport.pendingCrash(ctx)) }
+    crash?.let { c ->
+        AlertDialog(
+            onDismissRequest = { ru.raspis.app.report.BugReport.clearCrash(ctx); crash = null },
+            title = { Text("Приложение вылетело") },
+            text = { Text("Прости! Отправь отчёт — откроется GitHub с готовым текстом ошибки, я по нему исправлю.") },
+            confirmButton = { TextButton(onClick = { crash = null; ru.raspis.app.report.BugReport.open(ctx, "Приложение вылетело", c) }) { Text("Отправить") } },
+            dismissButton = { TextButton(onClick = { ru.raspis.app.report.BugReport.clearCrash(ctx); crash = null }) { Text("Не надо") } },
+        )
+    }
+
     val ed = editor
     if (ed != null) {
         BackHandler { editor = null }
@@ -341,6 +352,7 @@ private fun NowHero(data: AppData, s: Slot, inLesson: Boolean, minute: Int, onCl
 @Composable
 fun LessonCard(data: AppData, s: Slot, past: Boolean, onClick: () -> Unit) {
     val m = LocalMono.current
+    val diary by ru.raspis.app.diary.DiarySync.state(LocalContext.current).collectAsState()
     val a = if (past) 0.4f else 1f
     MonoCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -356,8 +368,17 @@ fun LessonCard(data: AppData, s: Slot, past: Boolean, onClick: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         s.lesson.subject, style = MaterialTheme.typography.titleMedium, color = m.text.copy(alpha = a),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )
+                    // оценки из дневника за этот день
+                    val ds = s.date.toString()
+                    val marks = diary.grades.filter { it.date == ds && ru.raspis.app.diary.SubjectMatch.matches(s.lesson.subject, it.subject) }
+                    marks.take(3).forEach { g ->
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier.clip(RoundedCornerShape(7.dp)).background(m.accent).padding(horizontal = 6.dp, vertical = 1.dp),
+                        ) { Text(g.value.take(3), color = m.onAccent, style = MaterialTheme.typography.labelMedium) }
+                    }
                 }
                 val sub = buildString {
                     append("${s.no} урок")

@@ -35,6 +35,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -115,6 +116,7 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var addHoliday by remember { mutableStateOf(false) }
+    var reportOpen by remember { mutableStateOf(false) }
     var colorFor by remember { mutableStateOf<String?>(null) }
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
@@ -198,25 +200,43 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
             val access = remember(resumeTick) { MuteController.hasSilentAccess(ctx) }
             SwitchRow(
                 "Выключать звук на время урока",
-                "После звонка вернётся как было: звук или вибрация",
+                "Со звонком на урок — беззвучно, со звонком с урока — как было: звук, вибрация и прежняя громкость",
                 data.muteEnabled,
-            ) { on -> Repo.update(ctx) { it.copy(muteEnabled = on) } }
+            ) { on ->
+                Repo.update(ctx) { it.copy(muteEnabled = on) }
+                if (on && !MuteController.hasSilentAccess(ctx)) {
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
             if (data.muteEnabled) {
-                Spacer(Modifier.height(8.dp))
+                if (!access) {
+                    Spacer(Modifier.height(8.dp))
+                    MonoCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("Нужен доступ к «Не беспокоить»", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Без него Android запрещает приложениям ставить режим «Без звука» — получится только вибрация. В списке найди «Звонок» и включи.",
+                                style = MaterialTheme.typography.bodySmall, color = LocalMono.current.dim,
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            )
+                            Button(onClick = {
+                                ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }) { Text("Дать доступ") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("На уроке ставить", style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = !data.muteVibrate, onClick = { Repo.update(ctx) { it.copy(muteVibrate = false) } }, label = { Text("Без звука") })
                     FilterChip(selected = data.muteVibrate, onClick = { Repo.update(ctx) { it.copy(muteVibrate = true) } }, label = { Text("Вибрация") })
                 }
-                if (!data.muteVibrate && !access) {
-                    Text(
-                        "Чтобы ставить режим «Без звука», Android просит доступ к режиму «Не беспокоить». Пока доступа нет, будет ставиться вибрация.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 6.dp),
-                    )
-                    FilledTonalButton(onClick = {
-                        ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }) { Text("Дать доступ") }
-                }
+                Spacer(Modifier.height(4.dp))
+                SwitchRow(
+                    "Громкость музыки и видео тоже в ноль",
+                    "Чтобы ролик или игра не заорали на уроке",
+                    data.muteMedia,
+                ) { on -> Repo.update(ctx) { it.copy(muteMedia = on) } }
                 // Статус: что сейчас и когда сработает
                 var testResult by remember { mutableStateOf<String?>(null) }
                 val status = remember(resumeTick, data, testResult) {
@@ -350,6 +370,42 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
         }
 
         Section("Обновления") { UpdateSection() }
+
+        Section("Что-то не работает?") {
+            Text(
+                "Опиши, что случилось — откроется готовая задача на GitHub с версией, моделью телефона и последними ошибками. Скрин можно прикрепить прямо там. Пароли, домашка и оценки в отчёт не попадают.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = { reportOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("Сообщить об ошибке") }
+        }
+    }
+
+    if (reportOpen) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { reportOpen = false },
+            title = { Text("Сообщить об ошибке") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(),
+                        minLines = 3, placeholder = { Text("Что делал и что пошло не так") },
+                    )
+                    Text(
+                        "Откроется GitHub (нужно войти в аккаунт GitHub), нажми там «Create» / «Создать».",
+                        style = MaterialTheme.typography.bodySmall, color = LocalMono.current.dim, modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    reportOpen = false
+                    ru.raspis.app.report.BugReport.open(ctx, text, ru.raspis.app.report.BugReport.pendingCrash(ctx))
+                }) { Text("Открыть") }
+            },
+            dismissButton = { TextButton(onClick = { reportOpen = false }) { Text("Отмена") } },
+        )
     }
 
     if (busy) {

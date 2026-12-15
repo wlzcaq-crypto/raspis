@@ -7,6 +7,7 @@ import ru.raspis.app.notify.LessonAlarms
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        ru.raspis.app.report.BugReport.install(this)
         LessonAlarms.createChannel(this)
         ru.raspis.app.notify.MuteController.createChannel(this)
         ru.raspis.app.notify.LiveLesson.createChannel(this)

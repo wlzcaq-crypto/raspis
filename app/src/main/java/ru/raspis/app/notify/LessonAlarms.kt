@@ -71,14 +71,32 @@ object LessonAlarms {
         }
     }
 
-    fun show(ctx: Context, date: LocalDate, no: Int) {
+    private fun tickPending(ctx: Context, date: LocalDate, no: Int): PendingIntent {
+        val i = Intent(ctx, LessonAlarmReceiver::class.java).setAction("ru.raspis.app.LESSON_TICK")
+            .putExtra(EXTRA_DATE, date.toString()).putExtra(EXTRA_NO, no).putExtra("tick", true)
+        return PendingIntent.getBroadcast(ctx, 101, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    /**
+     * Напоминание перед уроком. Одно уведомление, которое обновляется каждую минуту
+     * («через 5 мин» → «через 4 мин» …) без повторного звука; секундный отсчёт идёт сам.
+     */
+    fun show(ctx: Context, date: LocalDate, no: Int, tick: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val data = Repo.get(ctx)
         val slot = DayLogic.slotsFor(data, date).firstOrNull { it.no == no } ?: return
+        val startMs = date.atStartOfDay().plusMinutes(slot.bell.start.toLong()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val nowMs = System.currentTimeMillis()
+        val leftMin = ((startMs - nowMs + 59_999) / 60_000).toInt()
+        if (tick && leftMin <= 0) {
+            // урок начался — убираем напоминание (дальше работает «живое» уведомление урока)
+            NotificationManagerCompat.from(ctx).cancel(1)
+            return
+        }
         val room = slot.lesson.room.ifBlank { null }
-        val title = "Через ${data.notifyMinutes} мин: ${slot.lesson.subject}"
+        val title = if (leftMin <= 0) "Начинается: ${slot.lesson.subject}" else "Через $leftMin ${minWord(leftMin)}: ${slot.lesson.subject}"
         val text = buildString {
             append(if (room != null) "Кабинет $room" else "Урок $no")
             append(" · ").append(fmtRange(slot.bell))
@@ -97,11 +115,36 @@ object LessonAlarms {
             .setStyle(NotificationCompat.BigTextStyle().bigText(if (hw != null) "$text\nДЗ: $hw" else text))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOnlyAlertOnce(true)
+            .setSilent(tick)
+            .setWhen(startMs)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
             .setAutoCancel(true)
-            .setTimeoutAfter(((data.notifyMinutes + 5) * 60_000L))
+            .setTimeoutAfter((startMs - nowMs + 5 * 60_000L).coerceAtLeast(60_000L))
             .setContentIntent(contentPi)
             .build()
         NotificationManagerCompat.from(ctx).notify(1, n)
+
+        // следующее обновление — на границе минуты до начала урока
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
+        val next = startMs - (leftMin - 1).coerceAtLeast(0) * 60_000L
+        if (next > nowMs) {
+            val pi = tickPending(ctx, date, no)
+            val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi) else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi)
+        }
+    }
+
+    private fun minWord(n: Int): String {
+        val m10 = n % 10; val m100 = n % 100
+        return when {
+            m100 in 11..14 -> "минут"
+            m10 == 1 -> "минуту"
+            m10 in 2..4 -> "минуты"
+            else -> "минут"
+        }
     }
 }
 
@@ -109,8 +152,9 @@ class LessonAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val date = intent.getStringExtra("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val no = intent.getIntExtra("no", 0)
-        if (date != null && no > 0) LessonAlarms.show(context, date, no)
-        LessonAlarms.reschedule(context)
+        val tick = intent.getBooleanExtra("tick", false)
+        if (date != null && no > 0) LessonAlarms.show(context, date, no, tick)
+        if (!tick) LessonAlarms.reschedule(context)
     }
 }
 

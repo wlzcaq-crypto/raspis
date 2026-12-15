@@ -37,8 +37,114 @@ object DiaryApi {
     // ---- хранение сессии (только в приватных настройках приложения, в бэкап не попадает) ----
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("diary", Context.MODE_PRIVATE)
     fun token(ctx: Context): String? = prefs(ctx).getString("token", null)
-    fun saveToken(ctx: Context, t: String) = prefs(ctx).edit().putString("token", t).apply()
+    fun saveToken(ctx: Context, t: String) {
+        val e = esk(t)
+        prefs(ctx).edit().putString("token", t).apply { if (!e.isNullOrEmpty()) putString("esk", e) }.apply()
+    }
+
+    private fun payload(token: String): JsonObject? = runCatching {
+        val part = token.split('.')[1]
+        json.parseToJsonElement(String(Base64.decode(part, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP))).jsonObject
+    }.getOrNull()
+
+    /** Ключ SSO-сессии Госуслуг внутри токена: по нему сайт выдаёт новый токен без ввода пароля. */
+    private fun esk(token: String): String? = payload(token)?.get("esk")?.prim()?.takeIf { it.isNotBlank() }
+
+    private val JWT = Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
+
+    private fun validJwt(t: String): Boolean {
+        val exp = tokenExpiry(t) ?: return t.count { it == '.' } == 2
+        return exp > System.currentTimeMillis()
+    }
+
+    /**
+     * Токен дневника живёт ~8 минут. Продлеваем так же, как сайт: заходим на страницу входа
+     * через Госуслуги с cookie sso-key — Госуслуги узнают сессию и сразу возвращают новый токен.
+     */
+    suspend fun refresh(ctx: Context): Boolean = withContext(Dispatchers.IO) {
+        val esk = token(ctx)?.let(::esk) ?: prefs(ctx).getString("esk", null) ?: return@withContext false
+        val cookies = linkedMapOf("sso-key" to esk)
+        val found = mutableListOf<String>()
+        fun collect(c: HttpURLConnection) {
+            c.headerFields["Set-Cookie"].orEmpty().forEach { h ->
+                val kv = h.substringBefore(';')
+                val k = kv.substringBefore('=').trim()
+                val v = kv.substringAfter('=', "").trim().trim('"')
+                if (k.isEmpty() || v.isEmpty() || v.equals("deleted", true)) return@forEach
+                cookies[k] = v
+                if (k.equals(COOKIE, true) && v.startsWith("eyJ")) found += v
+                if (k.equals("sso-key", true)) prefs(ctx).edit().putString("esk", v).apply()
+            }
+        }
+        fun fromUrl(u: String) {
+            JWT.find(java.net.URLDecoder.decode(u, "UTF-8"))?.value?.let { found += it }
+        }
+        fun open(url: String, accept: String, referer: String) = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000; readTimeout = 30_000
+            instanceFollowRedirects = false
+            setRequestProperty("User-Agent", UA)
+            setRequestProperty("Accept", accept)
+            setRequestProperty("Referer", referer)
+            setRequestProperty("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+        }
+        runCatching {
+            var c = open("$BASE/api/journal/esa/login-url", "application/json, text/plain, */*", "$BASE/login")
+            c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+            c.responseCode
+            collect(c)
+            var next: String? = c.getHeaderField("Location")?.let { URL(URL("$BASE/api/journal/esa/login-url"), it).toString() }
+            if (next == null) {
+                val body = runCatching { c.inputStream.bufferedReader().readText() }.getOrDefault("")
+                val root = runCatching { json.parseToJsonElement(body) }.getOrNull() as? JsonObject
+                val data = root?.get("data")
+                next = (data as? JsonObject)?.str("url") ?: data?.prim()?.takeIf { it.startsWith("http") } ?: root?.str("url")
+            }
+            c.disconnect()
+            var hops = 0
+            while (next != null && hops++ < 10 && found.none(::validJwt)) {
+                fromUrl(next)
+                if (found.any(::validJwt)) break
+                c = open(next, "text/html,application/xhtml+xml,application/json,*/*", "$BASE/")
+                val code = c.responseCode
+                collect(c)
+                val loc = c.getHeaderField("Location")
+                if (code in 300..399 && loc != null) {
+                    next = URL(URL(next), loc).toString()
+                    fromUrl(loc)
+                } else {
+                    if (code == 200 && found.none(::validJwt)) {
+                        runCatching { c.inputStream.bufferedReader().readText() }.getOrNull()?.let { b -> JWT.find(b)?.value?.let { found += it } }
+                    }
+                    next = null
+                }
+                c.disconnect()
+            }
+        }
+        val tok = found.lastOrNull(::validJwt) ?: return@withContext false
+        saveToken(ctx, tok)
+        true
+    }
+
+    /** Продлить заранее, если токену осталось меньше 2 минут. */
+    suspend fun ensureFresh(ctx: Context) {
+        val t = token(ctx) ?: return
+        val exp = tokenExpiry(t) ?: return
+        if (exp - System.currentTimeMillis() < 120_000) refresh(ctx)
+    }
     fun logout(ctx: Context) = prefs(ctx).edit().clear().apply()
+
+    /** Расписание (будущие уроки, иногда с заданиями). */
+    suspend fun schedule(ctx: Context, educationId: String, from: LocalDate, to: LocalDate): List<JsonObject> =
+        items(
+            get(
+                ctx, "/api/journal/schedule/list-by-education",
+                listOf(
+                    "p_limit" to "500", "p_page" to "1",
+                    "p_datetime_from" to from.format(DF), "p_datetime_to" to to.format(DF),
+                    "p_educations[]" to educationId,
+                ),
+            ),
+        )
 
     /** Срок действия токена из JWT (exp), millis, или null. */
     fun tokenExpiry(token: String): Long? = runCatching {
@@ -48,8 +154,17 @@ object DiaryApi {
         obj["exp"]?.prim()?.toLongOrNull()?.times(1000)
     }.getOrNull()
 
-    /** GET к API. Возвращает «data» ответа. */
-    suspend fun get(ctx: Context, path: String, params: List<Pair<String, String>>): JsonElement = withContext(Dispatchers.IO) {
+    /** GET к API с автопродлением сессии. Возвращает «data» ответа. */
+    suspend fun get(ctx: Context, path: String, params: List<Pair<String, String>>): JsonElement {
+        ensureFresh(ctx)
+        return try {
+            rawGet(ctx, path, params)
+        } catch (e: AuthExpired) {
+            if (refresh(ctx)) rawGet(ctx, path, params) else throw e
+        }
+    }
+
+    private suspend fun rawGet(ctx: Context, path: String, params: List<Pair<String, String>>): JsonElement = withContext(Dispatchers.IO) {
         val tok = token(ctx) ?: throw AuthExpired()
         val q = params.joinToString("&") { (k, v) -> URLEncoder.encode(k, "UTF-8") + "=" + URLEncoder.encode(v, "UTF-8") }
         val c = (URL("$BASE$path?$q").openConnection() as HttpURLConnection).apply {

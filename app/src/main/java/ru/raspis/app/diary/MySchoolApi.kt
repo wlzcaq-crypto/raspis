@@ -1,0 +1,248 @@
+package ru.raspis.app.diary
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.LocalDate
+
+/**
+ * «Госуслуги Моя школа» (www.gosuslugi.ru/school). Вход — сам пользователь на сайте Госуслуг в WebView.
+ * Пока он открывает дневник на сайте, приложение запоминает запросы самого сайта к /api/myschool/v1/datamart
+ * (какой ученик и какие разделы), а потом повторяет их в фоне с cookie сессии.
+ * Формат ответов официально не опубликован, поэтому разбор «терпимый»: ищем предмет, дату и текст по смыслу полей.
+ */
+object MySchoolApi {
+    const val HOST = "https://www.gosuslugi.ru"
+    const val LOGIN_URL = "$HOST/school/feed"
+    const val DATAMART = "$HOST/api/myschool/v1/datamart"
+    private const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("myschool", Context.MODE_PRIVATE)
+    fun cookies(ctx: Context): String? = prefs(ctx).getString("cookies", null)
+    fun saveSession(ctx: Context, cookies: String, requests: List<String>) {
+        val e = prefs(ctx).edit().putString("cookies", cookies)
+        if (requests.isNotEmpty()) e.putStringSet("requests", requests.toSet())
+        e.apply()
+    }
+    fun requests(ctx: Context): List<String> = prefs(ctx).getStringSet("requests", emptySet()).orEmpty().toList()
+    fun logout(ctx: Context) = prefs(ctx).edit().clear().apply()
+    fun hasSession(ctx: Context) = cookies(ctx)?.contains("acc_t=") == true
+
+    /** Нужные нам разделы. */
+    private val WANTED = listOf("student_homeworks_materials", "student_marks", "student_lessons")
+
+    /**
+     * Повторяет запросы сайта: берёт студентов из сохранённых тел запросов и просит наши разделы.
+     * interval_id убираем — сервер тогда отдаёт текущий период.
+     */
+    fun buildBody(captured: List<String>): String? {
+        val students = mutableSetOf<String>()
+        val intervals = mutableSetOf<String?>()
+        for (b in captured) {
+            val arr = runCatching { json.parseToJsonElement(b) as? JsonArray }.getOrNull() ?: continue
+            for (o in arr) {
+                val obj = o as? JsonObject ?: continue
+                (obj["student_id"] as? JsonPrimitive)?.contentOrNull?.let { students += it }
+                intervals += (obj["interval_id"] as? JsonPrimitive)?.contentOrNull
+            }
+        }
+        if (students.isEmpty()) return null
+        val ivs = (intervals.filterNotNull().toSet() + setOf<String?>(null)).take(6)
+        return buildJsonArray {
+            for (st in students) for (t in WANTED) for (iv in ivs) add(
+                buildJsonObject {
+                    put("obj_type", JsonPrimitive(t))
+                    put("student_id", st.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(st))
+                    if (iv != null) put("interval_id", JsonPrimitive(iv))
+                    put("hash", JsonNull)
+                },
+            )
+        }.toString()
+    }
+
+    class Expired : Exception("Вход в «Мою школу» истёк — войди через Госуслуги заново")
+
+    suspend fun fetch(ctx: Context): JsonElement = withContext(Dispatchers.IO) {
+        val cookie = cookies(ctx) ?: throw Expired()
+        val body = buildBody(requests(ctx)) ?: throw IllegalStateException("Открой на сайте дневник ученика, чтобы я понял, чей он")
+        repeat(6) { attempt ->
+            val c = (URL(DATAMART).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true
+                connectTimeout = 20_000; readTimeout = 40_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", UA)
+                setRequestProperty("Accept", "application/json, text/plain, */*")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Origin", HOST)
+                setRequestProperty("Referer", "$HOST/school/feed")
+                setRequestProperty("Cookie", cookie)
+            }
+            try {
+                c.outputStream.use { it.write(body.toByteArray()) }
+                when (val code = c.responseCode) {
+                    200 -> return@withContext json.parseToJsonElement(c.inputStream.bufferedReader().readText())
+                    202 -> delay(1500L * (attempt + 1))
+                    401, 403, in 300..399 -> throw Expired()
+                    else -> throw IllegalStateException("«Моя школа» ответила ошибкой $code")
+                }
+            } finally {
+                c.disconnect()
+            }
+        }
+        throw IllegalStateException("«Моя школа» долго готовит данные, попробую позже")
+    }
+
+    // ---------- разбор ----------
+
+    data class Parsed(
+        val tasks: List<Triple<LocalDate, String, String>>,
+        val grades: List<Grade>,
+        val schema: String,
+    )
+
+    /** Ответ — массив {obj_type, data[]}; также понимаем ответы, перехваченные с сайта. */
+    fun parse(responses: List<JsonElement>): Parsed {
+        val tasks = mutableListOf<Triple<LocalDate, String, String>>()
+        val grades = mutableListOf<Grade>()
+        val schema = linkedMapOf<String, Set<String>>()
+        for (r in responses) for (block in blocks(r)) {
+            val type = block.first
+            val items = block.second
+            items.firstOrNull()?.let { schema.putIfAbsent(type, keysOf(it)) }
+            when {
+                type.contains("homework") -> items.forEach { o ->
+                    val subj = subject(o) ?: return@forEach
+                    val date = date(o, prefer = listOf("prepared_for", "date_to", "deadline", "to", "lesson_date", "homework_date", "date")) ?: return@forEach
+                    val text = text(o, exclude = subj) ?: return@forEach
+                    tasks += Triple(date, subj, text)
+                }
+                type.contains("lesson") -> items.forEach { o ->
+                    val subj = subject(o) ?: return@forEach
+                    val date = date(o, prefer = listOf("lesson_date", "date", "start")) ?: return@forEach
+                    val hw = findKey(o) { k -> k.contains("homework") || k == "task" || k.contains("hometask") }
+                    val text = (hw as? JsonPrimitive)?.contentOrNull?.trim()
+                        ?: (hw as? JsonObject)?.let { text(it, subj) }
+                        ?: ((hw as? JsonArray)?.mapNotNull { e -> (e as? JsonObject)?.let { text(it, subj) } ?: (e as? JsonPrimitive)?.contentOrNull }?.joinToString("\n"))
+                    if (!text.isNullOrBlank()) tasks += Triple(date, subj, text)
+                }
+                type.contains("mark") && !type.contains("pmark") && !type.contains("ymark") -> items.forEach { o ->
+                    val subj = subject(o) ?: return@forEach
+                    val value = markValue(o) ?: return@forEach
+                    val date = date(o, prefer = listOf("date", "lesson_date", "created")) ?: LocalDate.MIN
+                    val id = (o["obj_id"] ?: o["id"] ?: o["mark_id"])?.let { (it as? JsonPrimitive)?.contentOrNull }
+                    val type2 = strOf(o, "control_form", "work_type", "mark_type", "type_name", "form", "type") ?: ""
+                    grades += Grade(id ?: "$date|$subj|$value|$type2", if (date == LocalDate.MIN) "" else date.toString(), subj, value, type2)
+                }
+            }
+        }
+        val schemaText = schema.entries.joinToString("\n") { "${it.key}: ${it.value.joinToString(",")}" }
+        return Parsed(tasks.distinct(), grades.distinctBy { it.key }, schemaText)
+    }
+
+    private fun blocks(e: JsonElement): List<Pair<String, List<JsonObject>>> {
+        val out = mutableListOf<Pair<String, List<JsonObject>>>()
+        fun walk(x: JsonElement, depth: Int) {
+            if (depth > 4) return
+            when (x) {
+                is JsonArray -> x.forEach { walk(it, depth + 1) }
+                is JsonObject -> {
+                    val t = (x["obj_type"] as? JsonPrimitive)?.contentOrNull
+                    val d = x["data"]
+                    if (t != null && d is JsonArray) out += t to d.mapNotNull { it as? JsonObject }.filter { (it["obj_action"] as? JsonPrimitive)?.contentOrNull != "delete" }
+                    else x.values.forEach { walk(it, depth + 1) }
+                }
+                else -> {}
+            }
+        }
+        walk(e, 0)
+        return out
+    }
+
+    private fun keysOf(o: JsonObject, prefix: String = "", depth: Int = 0): Set<String> {
+        val s = linkedSetOf<String>()
+        for ((k, v) in o) {
+            s += prefix + k
+            if (depth < 1 && v is JsonObject) s += keysOf(v, "$prefix$k.", depth + 1)
+            if (depth < 1 && v is JsonArray) (v.firstOrNull() as? JsonObject)?.let { s += keysOf(it, "$prefix$k[].", depth + 1) }
+        }
+        return s
+    }
+
+    private fun findKey(o: JsonObject, pred: (String) -> Boolean): JsonElement? =
+        o.entries.firstOrNull { pred(it.key.lowercase()) && it.value !is JsonNull }?.value
+
+    private fun strOf(o: JsonObject, vararg keys: String): String? {
+        for (k in keys) {
+            val v = o[k] ?: continue
+            val s = when (v) {
+                is JsonPrimitive -> v.contentOrNull
+                is JsonObject -> strOf(v, "name", "title", "value")
+                else -> null
+            }?.trim()
+            if (!s.isNullOrEmpty() && s != "null") return s
+        }
+        return null
+    }
+
+    private fun subject(o: JsonObject): String? {
+        strOf(o, "subject_name", "subject", "discipline_name", "discipline", "lesson_name")?.let { return it }
+        for ((k, v) in o) {
+            if (k.lowercase().contains("subject")) {
+                if (v is JsonObject) strOf(v, "name", "title", "subject_name")?.let { return it }
+                if (v is JsonPrimitive && v.isString) v.contentOrNull?.takeIf { it.isNotBlank() && it.toLongOrNull() == null }?.let { return it }
+            }
+        }
+        (o["lesson"] as? JsonObject)?.let { return subject(it) }
+        return null
+    }
+
+    private fun parseAnyDate(s: String?): LocalDate? {
+        val v = s?.trim() ?: return null
+        DiaryApi.parseDate(v)?.let { return it }
+        v.toLongOrNull()?.let { n ->
+            val ms = if (n > 10_000_000_000L) n else n * 1000
+            if (ms > 1_000_000_000_000L) return java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        }
+        return null
+    }
+
+    private fun date(o: JsonObject, prefer: List<String>): LocalDate? {
+        val dateKeys = o.entries.filter { (k, v) -> v is JsonPrimitive && (k.lowercase().contains("date") || k.lowercase().contains("deadline") || k.lowercase().endsWith("_at") || k.lowercase().contains("time")) }
+        for (p in prefer) {
+            dateKeys.firstOrNull { it.key.lowercase().contains(p) }?.let { e -> parseAnyDate((e.value as JsonPrimitive).contentOrNull)?.let { return it } }
+        }
+        for (e in dateKeys) parseAnyDate((e.value as JsonPrimitive).contentOrNull)?.let { return it }
+        (o["lesson"] as? JsonObject)?.let { return date(it, prefer) }
+        return null
+    }
+
+    private fun text(o: JsonObject, exclude: String): String? {
+        strOf(o, "homework", "description", "text", "task", "content", "hometask", "comment", "title", "name")
+            ?.takeIf { it != exclude && it.length > 1 }?.let { return it }
+        return o.entries.mapNotNull { (k, v) ->
+            if (k.lowercase().contains("subject") || k.lowercase().contains("date") || k.lowercase().contains("id")) null
+            else (v as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        }.filter { it != exclude && it.length > 3 && !it.startsWith("http") }.maxByOrNull { it.length }
+    }
+
+    private fun markValue(o: JsonObject): String? {
+        val v = strOf(o, "mark_value", "mark", "value", "grade", "estimate", "mark_name", "name", "five_point") ?: run {
+            val m = o["marks"] as? JsonArray
+            (m?.firstOrNull() as? JsonObject)?.let { strOf(it, "value", "mark", "name") }
+        } ?: return null
+        return v.takeIf { it.length <= 6 }
+    }
+}

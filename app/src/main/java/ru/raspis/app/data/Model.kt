@@ -86,6 +86,8 @@ data class AppData(
     val muteEnabled: Boolean = false,
     /** true — ставить вибрацию, false — полностью без звука. */
     val muteVibrate: Boolean = false,
+    /** На уроке также убирать громкость музыки и видео. */
+    val muteMedia: Boolean = true,
     /** Живое уведомление с текущим уроком (экран блокировки, строка состояния, Now Bar). */
     val liveEnabled: Boolean = true,
     /** Вечером напоминать о несделанной домашке на завтра. */

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Расписание</string>
-    <string name="widget_name">Расписание уроков</string>
+    <string name="app_name">Звонок</string>
+    <string name="widget_name">Звонок · уроки</string>
     <string name="widget_description">Текущий урок, следующий урок и весь день. Растягивается.</string>
 </resources>

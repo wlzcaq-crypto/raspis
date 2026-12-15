@@ -126,8 +126,13 @@ object MuteController {
         }
     }
 
+    private const val K_MEDIA = "media"     // громкость музыки/видео до урока (если убирали)
+    private const val K_RING = "ring"       // громкость звонка до урока
+    private const val K_NOTIF = "notif"     // громкость уведомлений до урока
+
     /**
-     * Выключает звук до [until]. Возвращает понятное описание результата.
+     * Выключает звук до [until]: режим «Без звука» (или вибрация) + громкость медиа в ноль.
+     * Возвращает понятное описание результата.
      * [force] — для кнопки «Проверить»: работает даже если функция выключена.
      */
     fun mute(ctx: Context, until: Long, force: Boolean = false): String {
@@ -137,21 +142,42 @@ object MuteController {
         if (prefs(ctx).contains(K_PREV)) return "Звук уже выключен приложением"
         val audio = ctx.getSystemService(AudioManager::class.java) ?: return "Нет доступа к звуку"
         val prev = audio.ringerMode
-        val wantSilent = !data.muteVibrate && hasSilentAccess(ctx)
-        val target = if (wantSilent) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_VIBRATE
-        if (prev == AudioManager.RINGER_MODE_SILENT || prev == target) {
-            return "Телефон уже в режиме «${ringerName(prev)}», менять нечего"
+        val access = hasSilentAccess(ctx)
+        val target = if (!data.muteVibrate && access) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_VIBRATE
+        val ringVol = audio.getStreamVolume(AudioManager.STREAM_RING)
+        val notifVol = audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+        val mediaVol = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        var modeChanged = false
+        if (prev != AudioManager.RINGER_MODE_SILENT && prev != target) {
+            runCatching { audio.ringerMode = target }
+            modeChanged = audio.ringerMode != prev
         }
-        runCatching { audio.ringerMode = target }
-        val now = audio.ringerMode
-        if (now == prev) {
-            return if (target == AudioManager.RINGER_MODE_SILENT) "Android не дал включить «Без звука». Дай доступ к «Не беспокоить»"
-            else "Android не дал переключить режим звонка"
+        var mediaChanged = false
+        if (data.muteMedia && mediaVol > 0) {
+            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) }
+            mediaChanged = audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
         }
-        prefs(ctx).edit { putInt(K_PREV, prev); putInt(K_SET, now); putLong(K_UNTIL, until) }
+        if (!modeChanged && !mediaChanged) {
+            return when {
+                prev == AudioManager.RINGER_MODE_SILENT -> "Телефон уже без звука, менять нечего"
+                !data.muteVibrate && !access -> "Чтобы ставить «Без звука», дай доступ к «Не беспокоить» (кнопка выше)"
+                prev == target -> "Телефон уже в режиме «${ringerName(prev)}», менять нечего"
+                else -> "Android не дал переключить режим звонка"
+            }
+        }
+        prefs(ctx).edit {
+            putInt(K_PREV, prev); putInt(K_SET, audio.ringerMode); putLong(K_UNTIL, until)
+            putInt(K_RING, ringVol); putInt(K_NOTIF, notifVol)
+            if (mediaChanged) putInt(K_MEDIA, mediaVol) else remove(K_MEDIA)
+        }
         showNotification(ctx, prev, until)
         if (force) setAlarm(ctx, until, pending(ctx, ACTION_RESTORE))
-        return "Режим «${ringerName(now)}» до ${fmtTime(minuteOf(until))}, потом вернётся «${ringerName(prev)}»"
+        val what = buildList {
+            if (modeChanged) add("режим «${ringerName(audio.ringerMode)}»")
+            if (mediaChanged) add("громкость музыки и видео на нуле")
+        }.joinToString(", ")
+        return "Сейчас: $what до ${fmtTime(minuteOf(until))}. Потом вернётся «${ringerName(prev)}» и прежняя громкость"
     }
 
     private fun minuteOf(ms: Long): Int {
@@ -166,10 +192,23 @@ object MuteController {
         val prev = p.getInt(K_PREV, AudioManager.RINGER_MODE_NORMAL)
         val set = p.getInt(K_SET, -1)
         val audio = ctx.getSystemService(AudioManager::class.java)
-        if (audio != null && audio.ringerMode == set) {
-            runCatching { audio.ringerMode = prev }
+        if (audio != null) {
+            // если режим вручную меняли во время урока — не трогаем
+            if (audio.ringerMode == set && set != prev) {
+                runCatching { audio.ringerMode = prev }
+                if (prev == AudioManager.RINGER_MODE_NORMAL) {
+                    val ring = p.getInt(K_RING, 0)
+                    val notif = p.getInt(K_NOTIF, 0)
+                    runCatching { if (ring > 0 && audio.getStreamVolume(AudioManager.STREAM_RING) == 0) audio.setStreamVolume(AudioManager.STREAM_RING, ring, 0) }
+                    runCatching { if (notif > 0 && audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) == 0) audio.setStreamVolume(AudioManager.STREAM_NOTIFICATION, notif, 0) }
+                }
+            }
+            val media = p.getInt(K_MEDIA, -1)
+            if (media > 0 && audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+                runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, media, 0) }
+            }
         }
-        p.edit { remove(K_PREV); remove(K_SET); remove(K_UNTIL) }
+        p.edit { remove(K_PREV); remove(K_SET); remove(K_UNTIL); remove(K_MEDIA); remove(K_RING); remove(K_NOTIF) }
     }
 
     fun createChannel(ctx: Context) {
@@ -202,7 +241,10 @@ object MuteController {
 class MuteReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            MuteController.ACTION_MUTE -> MuteController.mute(context, intent.getLongExtra("until", 0L))
+            MuteController.ACTION_MUTE -> {
+                val r = MuteController.mute(context, intent.getLongExtra("until", 0L))
+                ru.raspis.app.report.BugReport.log(context, "Беззвучно: $r")
+            }
             MuteController.ACTION_RESTORE, MuteController.ACTION_RESTORE_NOW -> MuteController.restore(context)
         }
         MuteController.reschedule(context)

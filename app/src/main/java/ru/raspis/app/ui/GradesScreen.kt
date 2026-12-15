@@ -4,6 +4,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,8 +66,12 @@ fun GradesScreen(data: AppData) {
     val scope = rememberCoroutineScope()
     var syncing by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
-    val connected = st.educationId.isNotEmpty() && DiaryApi.token(ctx) != null
-    val login = { ctx.startActivity(Intent(ctx, DiaryLoginActivity::class.java)) }
+    var openGrade by remember { mutableStateOf<Grade?>(null) }
+    val norms = remember(data.schedule, st.grades) { GradeNorms.compute(data, st.grades, AppClock.today()) }
+    val connected = remember(st) { DiarySync.isConnected(ctx) }
+    val loginSpb = { ctx.startActivity(DiaryLoginActivity.intent(ctx, DiarySync.SRC_SPB)) }
+    val loginMySchool = { ctx.startActivity(DiaryLoginActivity.intent(ctx, DiarySync.SRC_MYSCHOOL)) }
+    val login = if (st.source == DiarySync.SRC_MYSCHOOL) loginMySchool else loginSpb
     val sync: () -> Unit = {
         if (!syncing) {
             syncing = true
@@ -86,8 +91,9 @@ fun GradesScreen(data: AppData) {
         item {
             Column(Modifier.padding(start = 4.dp, bottom = 8.dp)) {
                 Text(
-                    if (connected) listOf(st.studentName, st.group).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Электронный дневник СПб" }
-                    else "Электронный дневник СПб",
+                    if (connected) listOf(st.studentName, st.group).filter { it.isNotBlank() }.joinToString(" · ")
+                        .ifBlank { if (st.source == DiarySync.SRC_MYSCHOOL) "«Госуслуги Моя школа»" else "Электронный дневник СПб" }
+                    else "Дневник",
                     style = MaterialTheme.typography.labelLarge, color = m.dim,
                 )
                 GradientText("Оценки", MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp))
@@ -101,15 +107,23 @@ fun GradesScreen(data: AppData) {
                         Text("Подключи дневник", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Домашка из «Петербургского образования» сама появится в уроках, а оценки — здесь, с уведомлением о каждой новой.\n\n" +
-                                "Вход — через Госуслуги на их собственной странице. Пароль вводишь только там, приложение его не видит и не хранит: остаётся лишь ключ сессии дневника на телефоне.",
+                            "Домашка из дневника сама появится в уроках, а оценки — здесь, с уведомлением о каждой новой.\n\n" +
+                                "Вход — через Госуслуги на их собственной странице. Пароль вводишь только там, приложение его не видит и не хранит.",
                             color = m.dim,
                         )
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = login, modifier = Modifier.fillMaxWidth()) { Text("Войти через Госуслуги") }
-                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = loginMySchool, modifier = Modifier.fillMaxWidth()) { Text("«Госуслуги Моя школа» — со своих Госуслуг") }
                         Text(
-                            "Это неофициальное подключение к сайту дневника: если сайт изменится, синхронизация может временно сломаться — я её поправлю в обновлении.",
+                            "Войди, открой на сайте дневник и домашку, потом нажми «Готово» внизу.",
+                            style = MaterialTheme.typography.bodySmall, color = m.faint, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                        )
+                        OutlinedButton(onClick = loginSpb, modifier = Modifier.fillMaxWidth()) { Text("Электронный дневник СПб") }
+                        Text(
+                            "Работает, если к Госуслугам в ЭД СПб привязан ученик (обычно у родителя).",
+                            style = MaterialTheme.typography.bodySmall, color = m.faint, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                        )
+                        Text(
+                            "Это неофициальное подключение к сайтам дневников: если сайт изменится, синхронизация может временно сломаться — поправлю в обновлении.",
                             style = MaterialTheme.typography.bodySmall, color = m.faint,
                         )
                     }
@@ -140,7 +154,7 @@ fun GradesScreen(data: AppData) {
                 MonoCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
                         Text(err, color = MaterialTheme.colorScheme.error)
-                        if (err.contains("Госуслуги")) {
+                        if (err.contains("Госуслуги") || err.contains("истёк")) {
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick = login) { Text("Войти заново") }
                         }
@@ -154,10 +168,38 @@ fun GradesScreen(data: AppData) {
         if (bySubject.isEmpty()) {
             item { InfoCard("Пока без оценок", "Как только учитель поставит оценку, она появится здесь.") }
         }
-        items(bySubject, key = { "s_" + it.first }) { (subj, list) -> SubjectGrades(data, subj, list) }
+        val lacking = norms.filter { it.missing > 0 }.sortedByDescending { it.missing }
+        if (lacking.isNotEmpty()) {
+            item { SectionLabel("Не хватает оценок · ${norms.firstOrNull()?.periodName ?: ""}", Modifier.padding(top = 8.dp, start = 4.dp)) }
+            item {
+                MonoCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        lacking.forEach { n ->
+                            Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                GlowDot(subjectColor(data, n.subject), 7.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(n.subject, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${n.have} из ${n.need}", color = m.dim, style = MaterialTheme.typography.bodySmall)
+                                Spacer(Modifier.width(10.dp))
+                                Text("−${n.missing}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        Text(
+                            "Норма: 3 оценки за четверть на каждый урок в неделю (${norms.firstOrNull()?.daysLeft ?: 0} дн. до конца полугодия).",
+                            style = MaterialTheme.typography.bodySmall, color = m.faint, modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+        items(bySubject, key = { "s_" + it.first }) { (subj, list) ->
+            val n = norms.firstOrNull { ru.raspis.app.diary.SubjectMatch.matches(it.subject, subj) }
+            SubjectGrades(data, subj, list, n) { openGrade = it }
+        }
 
         val today = AppClock.today()
-        val upcoming = st.tasks.filter { (runCatching { LocalDate.parse(it.date) }.getOrNull() ?: today) >= today }
+        val upcoming = st.tasks.filter { (runCatching { LocalDate.parse(it.date) }.getOrNull() ?: today) >= today.minusDays(7) }
+            .sortedWith(compareByDescending<ru.raspis.app.diary.DiaryTask> { it.date >= today.toString() }.thenBy { if (it.date >= today.toString()) it.date else "" }.thenByDescending { it.date })
         if (upcoming.isNotEmpty()) {
             item { SectionLabel("Задания из дневника", Modifier.padding(top = 12.dp, start = 4.dp)) }
             items(upcoming, key = { "t_" + it.date + it.subject + it.text.hashCode() }) { t ->
@@ -168,7 +210,7 @@ fun GradesScreen(data: AppData) {
                             GlowDot(subjectColor(data, t.subject), 7.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(t.subject, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            Text(relDay(d, today), style = MaterialTheme.typography.labelMedium, color = m.dim)
+                            Text(if (d < today) fmtDate(d) else relDay(d, today), style = MaterialTheme.typography.labelMedium, color = m.dim)
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(t.text, style = MaterialTheme.typography.bodyMedium)
@@ -183,6 +225,22 @@ fun GradesScreen(data: AppData) {
         item {
             TextButton(onClick = { confirmLogout = true }, modifier = Modifier.padding(top = 12.dp)) { Text("Отключить дневник") }
         }
+    }
+
+    openGrade?.let { g ->
+        AlertDialog(
+            onDismissRequest = { openGrade = null },
+            title = { Text("${g.value} · ${g.subject}") },
+            text = {
+                Column {
+                    if (g.date.isNotEmpty()) Text(runCatching { val d = LocalDate.parse(g.date); "${ru.raspis.app.data.dayName(d)}, ${fmtDate(d)}" }.getOrDefault(g.date))
+                    if (g.type.isNotEmpty()) Text("За что: ${g.type}", modifier = Modifier.padding(top = 6.dp))
+                    if (g.comment.isNotEmpty()) Text("Комментарий: ${g.comment}", modifier = Modifier.padding(top = 6.dp))
+                    if (g.type.isEmpty() && g.comment.isEmpty()) Text("Дневник не указал, за что оценка.", color = m.dim, modifier = Modifier.padding(top = 6.dp))
+                }
+            },
+            confirmButton = { TextButton(onClick = { openGrade = null }) { Text("Ок") } },
+        )
     }
 
     if (confirmLogout) {
@@ -204,7 +262,7 @@ private fun syncText(ms: Long): String {
 }
 
 @Composable
-private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>) {
+private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>, norm: GradeNorms.Norm?, onGrade: (Grade) -> Unit) {
     val m = LocalMono.current
     val avg = DiarySync.average(list)
     MonoCard(Modifier.fillMaxWidth()) {
@@ -215,23 +273,59 @@ private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>) {
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                list.sortedByDescending { it.date }.take(30).forEach { g -> GradeChip(g) }
+                list.sortedByDescending { it.date }.take(30).forEach { g -> GradeChip(g) { onGrade(g) } }
+            }
+            if (norm != null) {
+                Text(
+                    "${norm.periodName}: ${norm.have} из ${norm.need}" + if (norm.missing > 0) " · не хватает ${norm.missing}" else " · норма есть",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (norm.missing > 0) MaterialTheme.colorScheme.error else m.dim,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun GradeChip(g: Grade) {
+private fun GradeChip(g: Grade, onClick: () -> Unit) {
     val m = LocalMono.current
     val shape = RoundedCornerShape(10.dp)
     val strong = (g.numeric ?: 0) >= 4
     Box(
         Modifier.size(width = 36.dp, height = 40.dp).clip(shape)
             .background(if (strong) m.accent else Color.Transparent)
-            .border(1.dp, if (strong) m.accent else m.border, shape),
+            .border(1.dp, if (strong) m.accent else m.border, shape)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(g.value.take(3), color = if (strong) m.onAccent else m.text, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+
+/** Сколько оценок нужно за полугодие: 3 за четверть на каждый урок в неделю → 6 за полугодие. */
+object GradeNorms {
+    data class Norm(val subject: String, val perWeek: Int, val need: Int, val have: Int, val periodName: String, val daysLeft: Int) {
+        val missing get() = (need - have).coerceAtLeast(0)
+    }
+
+    fun compute(data: AppData, grades: List<Grade>, today: LocalDate): List<Norm> {
+        val firstHalf = today.monthValue >= 8
+        val start = if (firstHalf) LocalDate.of(today.year, 9, 1) else LocalDate.of(today.year, 1, 1)
+        val end = if (firstHalf) LocalDate.of(today.year, 12, 30) else LocalDate.of(today.year, 5, 26)
+        val name = if (firstHalf) "1-е полугодие" else "2-е полугодие"
+        val days = if (data.showSaturday) 6 else 5
+        val perWeek = linkedMapOf<String, Int>()
+        data.schedule.days.take(days).flatten().filter { !it.isEmpty }.forEach { perWeek[it.subject.trim()] = (perWeek[it.subject.trim()] ?: 0) + 1 }
+        val inPeriod = grades.filter { g ->
+            g.numeric != null && runCatching { val d = LocalDate.parse(g.date); d >= start && d <= end }.getOrDefault(false)
+        }
+        val left = java.time.temporal.ChronoUnit.DAYS.between(today, end).toInt().coerceAtLeast(0)
+        val skip = setOf("рв", "разговоры о важном", "профориентация", "ип", "индивидуальный проект")
+        return perWeek.filter { ru.raspis.app.diary.SubjectMatch.norm(it.key) !in skip }.map { (subj, n) ->
+            val have = inPeriod.count { ru.raspis.app.diary.SubjectMatch.matches(subj, it.subject) }
+            Norm(subj, n, n * 6, have, name, left)
+        }
     }
 }

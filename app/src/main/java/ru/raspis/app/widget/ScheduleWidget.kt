@@ -202,7 +202,7 @@ private fun WidgetContent(data: AppData, v: DayView, now: LocalDateTime) {
             v.slots.isEmpty() -> Empty(v)
             size.height < 100.dp -> Strip(data, v)
             size.height < 170.dp -> NowNext(data, v, wide = size.width >= 250.dp)
-            else -> Full(data, v, now, hero = size.height >= 250.dp)
+            else -> Full(data, v, now, hero = true)
         }
     }
 }
@@ -353,16 +353,23 @@ private fun Full(data: AppData, v: DayView, now: LocalDateTime, hero: Boolean) {
         }
         Spacer(GlanceModifier.height(6.dp))
 
-        if (hero) {
-            val h = headline(v)
-            if (h != null && v.isToday) {
-                Hero(data, v, h)
-                Spacer(GlanceModifier.height(6.dp))
-            }
+        // Сверху крупно — текущий/следующий урок, ниже только то, что ещё будет (листать не нужно)
+        val h = if (hero && v.isToday) headline(v) else null
+        if (h != null) {
+            Hero(data, v, h)
+            Spacer(GlanceModifier.height(6.dp))
+        }
+        val rest = if (h != null) v.slots.filter { it.bell.end > minute && it.no != h.slot.no } else v.slots
+        val passed = if (h != null) v.slots.count { it.bell.end <= minute } else 0
+        if (h != null && rest.isEmpty()) {
+            T(if (v.now is NowState.InLesson) "Это последний урок сегодня" else "", 12, W.dim)
+        }
+        if (passed > 0 && rest.isNotEmpty()) {
+            T("Далее · ещё ${lessonsWord(rest.size)} · прошло $passed", 11, W.dim, bold = true, modifier = GlanceModifier.padding(start = 4.dp, bottom = 2.dp))
         }
 
         LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
-            items(v.slots, itemId = { it.no.toLong() }) { s ->
+            items(rest, itemId = { it.no.toLong() }) { s ->
                 val past = v.isToday && s.bell.end <= minute
                 val current = s.no == curNo
                 LessonRow(data, s, past, current)
@@ -394,6 +401,7 @@ private fun Hero(data: AppData, v: DayView, h: Headline) {
         T(h.slot.lesson.subject, 18, W.heroText, bold = true)
         val room = roomText(h.slot)
         T(if (room.isNotEmpty()) "каб. $room · ${h.sub}" else h.sub, 12, W.heroText, maxLines = 2)
+        h.slot.homework?.takeIf { !it.done }?.let { T("ДЗ: ${it.summary()}", 12, W.heroText, maxLines = 1) }
         val st = v.now
         if (st is NowState.InLesson) {
             Spacer(GlanceModifier.height(6.dp))
