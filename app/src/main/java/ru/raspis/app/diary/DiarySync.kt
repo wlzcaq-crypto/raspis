@@ -43,7 +43,13 @@ data class DiaryTask(val date: String, val subject: String, val text: String, va
 
 @Serializable
 data class Grade(val key: String, val date: String, val subject: String, val value: String, val type: String = "", val comment: String = "") {
-    val numeric: Int? get() = value.trim().toIntOrNull()?.takeIf { it in 1..5 }
+    /** Итоговая (за четверть, полугодие, год) — не идёт в средний балл и нормы. */
+    val isFinal: Boolean get() = type.lowercase().let { t -> FINAL_WORDS.any { it in t } }
+    val numeric: Int? get() = if (isFinal) null else value.trim().toIntOrNull()?.takeIf { it in 1..5 }
+
+    companion object {
+        private val FINAL_WORDS = listOf("итог", "четверт", "полугод", "годов", "триместр")
+    }
 }
 
 @Serializable
@@ -145,7 +151,9 @@ object DiarySync {
                     schema = r.schema.ifEmpty { flow(app).value.schema },
                 ),
             )
-            if (notifyNew && fresh.isNotEmpty()) notifyGrades(app, fresh)
+            val (finals, regular) = fresh.partition { it.isFinal }
+            if (notifyNew && regular.isNotEmpty()) notifyGrades(app, regular)
+            if (notifyNew && finals.isNotEmpty()) notifyGrades(app, finals, final = true)
             null
         }.getOrElse { e ->
             val msg = e.message ?: "Нет связи с дневником"
@@ -242,7 +250,7 @@ object DiarySync {
 
     private fun Set<String>.takeLastSet(n: Int): Set<String> = if (size <= n) this else toList().takeLast(n).toSet()
 
-    private fun notifyGrades(ctx: Context, fresh: List<Grade>) {
+    private fun notifyGrades(ctx: Context, fresh: List<Grade>, final: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -253,7 +261,12 @@ object DiarySync {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pi = PendingIntent.getActivity(ctx, 701, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val title = if (fresh.size == 1) "Новая оценка: ${fresh[0].value}" else "Новые оценки: ${fresh.size}"
+        val title = when {
+            final && fresh.size == 1 -> "${fresh[0].type.ifBlank { "Итоговая" }}: ${fresh[0].value} — ${fresh[0].subject}"
+            final -> "Выставили итоговые: ${fresh.size}"
+            fresh.size == 1 -> "Новая оценка: ${fresh[0].value}"
+            else -> "Новые оценки: ${fresh.size}"
+        }
         val text = fresh.take(6).joinToString(" · ") { "${it.value} ${it.subject}" }
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_lesson)
@@ -263,7 +276,7 @@ object DiarySync {
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
-        runCatching { nm.notify(7, n) }
+        runCatching { nm.notify(if (final) 8 else 7, n) }
     }
 
     // ---- фон: раз в 3 часа ----

@@ -165,6 +165,22 @@ fun GradesScreen(data: AppData) {
             }
         }
 
+        val finals = st.grades.filter { it.isFinal }
+        if (finals.isNotEmpty()) {
+            item { SectionLabel("Итоговые", Modifier.padding(top = 8.dp, start = 4.dp)) }
+            item {
+                MonoCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        finals.groupBy { it.subject }.toList().sortedBy { it.first.lowercase() }.forEach { (subj, list) ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(subj, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                list.sortedBy { it.date }.forEach { g -> Spacer(Modifier.width(6.dp)); GradeChip(g) { openGrade = g } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (AverageStats.weekly(st.grades, AppClock.today()).count { it.avg != null } >= 2) {
             item { AverageChartCard(st.grades) }
         }

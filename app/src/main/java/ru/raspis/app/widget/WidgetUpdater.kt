@@ -29,7 +29,8 @@ object WidgetUpdater {
             val m = GlanceAppWidgetManager(ctx)
             m.getGlanceIds(ScheduleWidget::class.java).isNotEmpty() ||
                 m.getGlanceIds(NextLessonWidget::class.java).isNotEmpty() ||
-                m.getGlanceIds(HomeworkWidget::class.java).isNotEmpty()
+                m.getGlanceIds(HomeworkWidget::class.java).isNotEmpty() ||
+                m.getGlanceIds(TomorrowWidget::class.java).isNotEmpty()
         }.getOrDefault(true)
         if (!hasWidgets) {
             cancel(ctx); return
@@ -37,6 +38,7 @@ object WidgetUpdater {
         ScheduleWidget().updateAll(ctx)
         NextLessonWidget().updateAll(ctx)
         HomeworkWidget().updateAll(ctx)
+        TomorrowWidget().updateAll(ctx)
         scheduleNext(ctx)
     }
 

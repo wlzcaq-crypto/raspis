@@ -5,5 +5,7 @@
     <string name="widget_next_name">Звонок · следующий урок</string>
     <string name="widget_next_description">Крупный отсчёт до звонка и следующий урок с кабинетом.</string>
     <string name="widget_hw_name">Звонок · домашка</string>
+    <string name="widget_tomorrow_name">Звонок · завтра</string>
+    <string name="widget_tomorrow_description">С какого урока завтра, сколько уроков и до скольки.</string>
     <string name="widget_hw_description">Несделанная домашка по датам.</string>
 </resources>

@@ -171,7 +171,17 @@ object MySchoolApi {
                         ?: ((hw as? JsonArray)?.mapNotNull { e -> (e as? JsonObject)?.let { text(it, subj) } ?: (e as? JsonPrimitive)?.contentOrNull }?.joinToString("\n"))
                     if (!text.isNullOrBlank()) tasks += Triple(date, subj, text)
                 }
-                type.contains("mark") && !type.contains("pmark") && !type.contains("ymark") -> items.forEach { o ->
+                (type.contains("pmark") || type.contains("ymark") || type.contains("period_mark") || type.contains("final")) -> items.forEach { o ->
+                    val subj = subject(o) ?: return@forEach
+                    val value = strOf(o, "mark_value1", "mark_value", "mark", "value") ?: markValue(o) ?: return@forEach
+                    val year = type.contains("ymark")
+                    val period = strOf(o, "period_name", "period_type_description", "period_type_value") ?: if (year) "год" else ""
+                    val label = "Итоговая" + if (period.isNotBlank()) " · $period" else ""
+                    val date = date(o, prefer = listOf("mark_date", "date", "create")) ?: LocalDate.MIN
+                    val id = (o["obj_id"] ?: o["id"])?.let { (it as? JsonPrimitive)?.contentOrNull }
+                    grades += Grade("final:" + (id ?: "$subj|$period|$value"), if (date == LocalDate.MIN) "" else date.toString(), subj, value, label)
+                }
+                type.contains("mark") -> items.forEach { o ->
                     val subj = subject(o) ?: return@forEach
                     val date = date(o, prefer = listOf("mark_date", "lesson_date", "date", "start_datetime", "created")) ?: LocalDate.MIN
                     val id = (o["obj_id"] ?: o["id"] ?: o["marks_id"] ?: o["mark_id"])?.let { (it as? JsonPrimitive)?.contentOrNull }

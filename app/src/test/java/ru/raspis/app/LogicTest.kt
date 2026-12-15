@@ -162,4 +162,12 @@ class LogicTest {
         assertEquals("Контрольная работа", r.grades.first().type)
         assertEquals(LocalDate.of(2026, 12, 15), r.tasks.single().first)
     }
+
+    @Test
+    fun finalGradesExcludedFromAverage() {
+        val g = ru.raspis.app.diary.Grade("1", "2026-12-25", "Алгебра", "5", "Итоговая · 2 четверть")
+        assertTrue(g.isFinal)
+        assertNull(g.numeric)
+        assertFalse(ru.raspis.app.diary.Grade("2", "2026-12-10", "Алгебра", "4", "Контрольная работа").isFinal)
+    }
 }

@@ -191,3 +191,62 @@ class HomeworkWidget : GlanceAppWidget() {
         }
     }
 }
+
+// ================= «Завтра»: с какого урока и сколько уроков =================
+
+class TomorrowWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget = TomorrowWidget()
+    override fun onEnabled(context: Context) { super.onEnabled(context); context.kick() }
+}
+
+class TomorrowWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val app = context.applicationContext
+        provideContent {
+            val data by Repo.state(app).collectAsState()
+            val tick by WidgetUpdater.tick.collectAsState()
+            val today = remember(tick) { AppClock.today() }
+            val day = remember(data, today) { DayLogic.nextSchoolDay(data, today.plusDays(1)) }
+            GlanceTheme {
+                Frame {
+                    if (day == null) {
+                        Column(GlanceModifier.fillMaxSize().clickable(openApp()), verticalAlignment = Alignment.CenterVertically) {
+                            T("Завтра", 12, W.dim, bold = true)
+                            T("Уроков нет", 16, bold = true)
+                            DayLogic.holidayCountdown(data, today)?.let { T(it, 12, W.dim) }
+                        }
+                        return@Frame
+                    }
+                    val slots = DayLogic.slotsFor(data, day)
+                    val first = slots.first()
+                    val last = slots.last()
+                    val hwLeft = slots.count { s -> DayLogic.homeworkListFor(data, day, s.no, s.lesson.subject).any { !it.done } }
+                    val label = if (day == today.plusDays(1)) "ЗАВТРА" else "${ru.raspis.app.data.dayName(day).uppercase()}, ${fmtDate(day)}"
+                    Column(GlanceModifier.fillMaxSize().clickable(openApp())) {
+                        T(label, 10, W.dim, bold = true)
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            T("к ${first.no}", 30, bold = true)
+                            T(" уроку · ${fmtTime(first.bell.start)}", 13, W.dim, modifier = GlanceModifier.padding(bottom = 5.dp))
+                        }
+                        T("${ru.raspis.app.data.lessonsWord(slots.size)} · до ${fmtTime(last.bell.end)}", 13, W.text)
+                        Spacer(GlanceModifier.defaultWeight())
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ColorBar(subjectColor(data, first.lesson.subject), 26)
+                            Spacer(GlanceModifier.width(8.dp))
+                            Column(GlanceModifier.defaultWeight()) {
+                                T(first.lesson.subject, 13, bold = true, maxLines = 1)
+                                val room = roomText(first)
+                                T(
+                                    (if (room.isNotEmpty()) "каб. $room" else "первый урок") + if (hwLeft > 0) " · ДЗ не сделано: $hwLeft" else "",
+                                    11, W.dim, maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
