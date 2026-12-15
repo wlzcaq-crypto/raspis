@@ -170,6 +170,8 @@ class DiaryLoginActivity : ComponentActivity() {
         val token = cookies.split(';').map { it.trim() }
             .firstOrNull { it.startsWith(DiaryApi.COOKIE + "=") }
             ?.substringAfter('=')?.takeIf { it.startsWith("eyJ") } ?: return
+        if (!DiaryApi.looksLoggedIn(token)) return // гостевой токен до входа — ждём настоящий
+        ru.raspis.app.report.BugReport.log(this, "ЭД СПб: вход, токен получен")
         done = true
         lifecycleScope.launch {
             val err = DiarySync.onLoggedIn(applicationContext, token)

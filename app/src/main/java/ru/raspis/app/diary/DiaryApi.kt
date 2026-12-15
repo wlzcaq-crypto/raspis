@@ -29,7 +29,19 @@ object DiaryApi {
     private const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
     class AuthExpired : Exception("Вход в дневник истёк — войди через Госуслуги заново")
-    class PortalError(msg: String) : Exception(msg)
+    open class PortalError(msg: String) : Exception(msg)
+    /** 401/403/редирект на НЕсессионном адресе: вход может быть жив, просто сюда не пускают. */
+    class Denied(val path: String, val code: Int) : PortalError("Дневник не пускает в ${what(path)} (ошибка $code)")
+
+    /** Адреса, по которым видно, жив ли вход (как в ha-dnevnik2). */
+    private val SESSION_PATHS = setOf("/api/journal/person/related-child-list", "/api/journal/user/get-current-user")
+
+    private fun what(path: String) = when {
+        "estimate" in path -> "оценки"
+        "lesson" in path -> "уроки и домашку"
+        "schedule" in path -> "расписание"
+        else -> path.substringAfterLast('/')
+    }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val DF = DateTimeFormatter.ofPattern("dd.MM.yyyy")
@@ -39,7 +51,41 @@ object DiaryApi {
     fun token(ctx: Context): String? = prefs(ctx).getString("token", null)
     fun saveToken(ctx: Context, t: String) {
         val e = esk(t)
-        prefs(ctx).edit().putString("token", t).apply { if (!e.isNullOrEmpty()) putString("esk", e) }.apply()
+        val old = token(ctx)
+        prefs(ctx).edit().putString("token", t)
+            .apply { if (!e.isNullOrEmpty()) putString("esk", e) }
+            .apply { if (old != null && old != t) putString("prev_token", old) }
+            .apply()
+    }
+
+    /** Токен уже после входа (в нём есть пользователь или ключ сессии Госуслуг), а не «гостевой». */
+    fun looksLoggedIn(t: String): Boolean = identity(t) != null || esk(t) != null
+
+    /** Кто вошёл: id пользователя из токена. */
+    private fun identity(t: String?): String? {
+        val p = t?.let(::payload) ?: return null
+        return listOf("eid", "esaid", "userId", "user_id", "sub", "id").firstNotNullOfOrNull { p[it]?.prim()?.takeIf { v -> v.isNotBlank() } }
+    }
+
+    private fun activity(t: String?): Long {
+        val p = t?.let(::payload) ?: return 0
+        return listOf("lastActivity", "last_activity", "exp").firstNotNullOfOrNull { p[it]?.prim()?.toLongOrNull() } ?: 0
+    }
+
+    /**
+     * Сайт иногда присылает в Set-Cookie «гостевой» токен (без пользователя) или старый.
+     * Если его сохранить, следующий запрос выкинет из аккаунта. Берём только токен того же человека и не старее текущего.
+     */
+    fun acceptToken(ctx: Context, cand: String): Boolean {
+        val cur = token(ctx)
+        if (cand == cur || !cand.startsWith("eyJ")) return false
+        val candId = identity(cand) ?: return false
+        val curId = identity(cur)
+        if (curId != null && candId != curId) return false
+        val a = activity(cur); val b = activity(cand)
+        if (a != 0L && b != 0L && b < a) return false
+        saveToken(ctx, cand)
+        return true
     }
 
     private fun payload(token: String): JsonObject? = runCatching {
@@ -120,9 +166,9 @@ object DiaryApi {
                 c.disconnect()
             }
         }
-        val tok = found.lastOrNull(::validJwt) ?: return@withContext false
-        saveToken(ctx, tok)
-        true
+        val ok = found.reversed().filter(::validJwt).any { acceptToken(ctx, it) }
+        ru.raspis.app.report.BugReport.log(ctx, "ЭД СПб: продление входа " + (if (ok) "удалось" else "не удалось (кандидатов ${found.size})"))
+        ok
     }
 
     /** Продлить заранее, если токену осталось меньше 2 минут. */
@@ -159,10 +205,25 @@ object DiaryApi {
         ensureFresh(ctx)
         return try {
             rawGet(ctx, path, params)
-        } catch (e: AuthExpired) {
-            if (refresh(ctx)) rawGet(ctx, path, params) else throw e
+        } catch (e: Exception) {
+            if (e !is AuthExpired && e !is Denied) throw e
+            ru.raspis.app.report.BugReport.log(ctx, "ЭД СПб: ${e.message} на $path")
+            if (refresh(ctx)) return rawGet(ctx, path, params)
+            // продлить не вышло: пробуем предыдущий токен
+            val prev = prefs(ctx).getString("prev_token", null)
+            if (prev != null && prev != token(ctx) && identity(prev) == identity(token(ctx))) {
+                val cur = token(ctx)
+                prefs(ctx).edit().putString("token", prev).apply()
+                runCatching { return rawGet(ctx, path, params) }
+                if (cur != null) prefs(ctx).edit().putString("token", cur).apply()
+            }
+            if (e is Denied && sessionAlive(ctx)) throw e // вход жив — просто нет доступа к этому разделу
+            throw AuthExpired()
         }
     }
+
+    private suspend fun sessionAlive(ctx: Context): Boolean =
+        runCatching { rawGet(ctx, "/api/journal/user/get-current-user", emptyList()); true }.getOrDefault(false)
 
     private suspend fun rawGet(ctx: Context, path: String, params: List<Pair<String, String>>): JsonElement = withContext(Dispatchers.IO) {
         val tok = token(ctx) ?: throw AuthExpired()
@@ -175,25 +236,32 @@ object DiaryApi {
             setRequestProperty("X-Requested-With", "XMLHttpRequest")
             setRequestProperty("Referer", "$BASE/schedule")
             setRequestProperty("X-JWT-Token", tok)
-            setRequestProperty("Cookie", "$COOKIE=$tok")
+            val e = esk(tok) ?: prefs(ctx).getString("esk", null)
+            setRequestProperty("Cookie", if (e != null) "$COOKIE=$tok; sso-key=$e" else "$COOKIE=$tok")
         }
         try {
             val code = c.responseCode
             // сайт продлевает сессию, присылая новый токен в Set-Cookie
-            c.headerFields["Set-Cookie"].orEmpty().forEach { h ->
-                val kv = h.substringBefore(';')
-                if (kv.substringBefore('=').trim().equals(COOKIE, true)) {
-                    val v = kv.substringAfter('=').trim()
-                    if (v.startsWith("eyJ")) saveToken(ctx, v)
-                }
-            }
+            val cookies = c.headerFields["Set-Cookie"].orEmpty()
             when {
-                code == 401 || code == 403 || code in 300..399 -> throw AuthExpired()
+                code == 401 || code == 403 || code in 300..399 ->
+                    if (path in SESSION_PATHS) throw AuthExpired() else throw Denied(path, code)
                 code >= 500 -> throw PortalError("Дневник не отвечает (ошибка $code), попробую позже")
                 code != 200 -> throw PortalError("Дневник ответил ошибкой $code")
             }
             val body = c.inputStream.bufferedReader().readText()
-            val root = json.parseToJsonElement(body)
+            val root = runCatching { json.parseToJsonElement(body) }.getOrElse {
+                // вместо JSON пришла страница входа — сессия кончилась
+                if (path in SESSION_PATHS) throw AuthExpired() else throw Denied(path, code)
+            }
+            // новый токен из ответа берём только после удачного ответа и только «свой»
+            cookies.forEach { h ->
+                val kv = h.substringBefore(';')
+                val k = kv.substringBefore('=').trim()
+                val v = kv.substringAfter('=', "").trim().trim('"')
+                if (k.equals(COOKIE, true) && v.startsWith("eyJ")) acceptToken(ctx, v)
+                if (k.equals("sso-key", true) && v.isNotEmpty() && !v.equals("deleted", true)) prefs(ctx).edit().putString("esk", v).apply()
+            }
             (root as? JsonObject)?.get("data") ?: root
         } finally {
             c.disconnect()
