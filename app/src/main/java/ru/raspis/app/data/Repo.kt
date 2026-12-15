@@ -74,6 +74,7 @@ object Repo {
         MuteController.reschedule(app)
         ru.raspis.app.notify.LiveLesson.reschedule(app)
         ru.raspis.app.notify.EveningHomework.reschedule(app)
+        ru.raspis.app.notify.LessonCalendar.sync(app)
         AppScope.launch { WidgetUpdater.updateNow(app) }
     }
 

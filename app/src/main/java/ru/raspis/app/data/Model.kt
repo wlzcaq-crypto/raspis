@@ -90,6 +90,8 @@ data class AppData(
     val muteMedia: Boolean = true,
     /** Живое уведомление с текущим уроком (экран блокировки, строка состояния, Now Bar). */
     val liveEnabled: Boolean = true,
+    /** Уроки в отдельный календарь телефона — чтобы видеть их в виджете «Календарь» на экране блокировки. */
+    val lockCalendar: Boolean = false,
     /** Вечером напоминать о несделанной домашке на завтра. */
     val eveningHwEnabled: Boolean = true,
     val eveningHwMinute: Int = 19 * 60,

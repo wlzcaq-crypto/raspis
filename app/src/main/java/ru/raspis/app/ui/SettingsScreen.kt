@@ -120,6 +120,10 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
     var confirmReset by remember { mutableStateOf(false) }
     var addHoliday by remember { mutableStateOf(false) }
     var reportOpen by remember { mutableStateOf(false) }
+    val calendarPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res.values.all { it }) Repo.update(ctx) { it.copy(lockCalendar = true) }
+        else Toast.makeText(ctx, "Без доступа к календарю уроки туда не добавить", Toast.LENGTH_LONG).show()
+    }
     var shareOpen by remember { mutableStateOf(false) }
     var importOpen by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
@@ -267,6 +271,25 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
         }
 
         Section("На экране блокировки") {
+            SwitchRow(
+                "Уроки в виджете «Календарь»",
+                "Samsung пускает на экран блокировки только свои виджеты. Включи — и уроки с кабинетами появятся в стандартном виджете «Календарь» рядом с часами",
+                data.lockCalendar,
+            ) { on ->
+                if (on && !ru.raspis.app.notify.LessonCalendar.hasPermission(ctx)) {
+                    calendarPerm.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+                } else Repo.update(ctx) { it.copy(lockCalendar = on) }
+            }
+            if (data.lockCalendar) {
+                Text(
+                    "Как поставить: зажми экран блокировки → «Виджеты» (или нажми на виджеты под часами) → «Календарь». " +
+                        "Если уроков не видно: открой Samsung Календарь → ☰ → шестерёнка → «Календари» и включи «Уроки (Звонок)». " +
+                        "В календаре они видны только на этом телефоне, без напоминаний — уведомления присылает «Звонок».",
+                    style = MaterialTheme.typography.bodySmall, color = LocalMono.current.dim,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             SwitchRow(
                 "Живое уведомление урока",
                 "Во время учёбы: текущий урок, кабинет и отсчёт до звонка. Видно на экране блокировки и в строке состояния, а на One UI 8 — в Now Bar",

@@ -18,6 +18,7 @@ class App : Application() {
         ru.raspis.app.update.UpdateWorker.schedule(this)
         ru.raspis.app.notify.EveningHomework.reschedule(this)
         ru.raspis.app.diary.DiarySync.schedule(this)
+        ru.raspis.app.notify.LessonCalendar.sync(this)
         val app = this
         ru.raspis.app.data.AppScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             ru.raspis.app.data.HwPhotos.cleanup(app, ru.raspis.app.data.Repo.get(app))
