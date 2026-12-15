@@ -138,7 +138,7 @@ class LogicTest {
         val data = AppData(schedule = DefaultSchedule.value, holidays = listOf(Holiday(1, "2026-12-29", "2027-01-11", "Зимние")))
         assertEquals("до каникул 14 дн.", DayLogic.holidayCountdown(data, LocalDate.of(2026, 12, 15)))
         assertEquals("До каникул 1 день", DayLogic.holidayCountdown(data, LocalDate.of(2026, 12, 28), long = true))
-        assertEquals("каникулы ещё 2 дн.", DayLogic.holidayCountdown(data, LocalDate.of(2027, 1, 10)))
+        assertEquals("до учёбы 2 дн.", DayLogic.holidayCountdown(data, LocalDate.of(2027, 1, 10)))
     }
 
     @Test

@@ -217,7 +217,7 @@ private fun Empty(v: DayView) {
     ) {
         if (v.holidayNow != null) {
             T(v.holidayNow.name, 16, bold = true)
-            T("до ${fmtDate(LocalDate.parse(v.holidayNow.end))}", 13, W.dim)
+            T(DayLogic.holidayCountdown(Repo.get(LocalContext.current), AppClock.today()) ?: "до ${fmtDate(LocalDate.parse(v.holidayNow.end))}", 13, W.dim)
         } else {
             T("Уроков нет", 15, bold = true)
             T(DayLogic.holidayCountdown(Repo.get(LocalContext.current), AppClock.today()) ?: "Открыть расписание", 12, W.dim)
@@ -338,7 +338,7 @@ private fun Full(data: AppData, v: DayView, now: LocalDateTime, hero: Boolean) {
                     append(" · ").append(fmtTime(v.slots.first().bell.start)).append("–").append(fmtTime(v.slots.last().bell.end))
                 }
                 T(sub, 12, W.dim)
-                if (v.holidayNow == null) DayLogic.holidayCountdown(data, AppClock.today())?.let { T(it, 11, W.dim) }
+                DayLogic.holidayCountdown(data, AppClock.today())?.let { T(it, 11, W.dim) }
             }
             Box(
                 GlanceModifier

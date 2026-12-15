@@ -239,7 +239,7 @@ fun ScheduleScreen(
                     }
                 }
                 Text(sub, style = MaterialTheme.typography.bodyMedium, color = m.dim)
-                if (holiday == null) DayLogic.holidayCountdown(data, today, long = true)?.let {
+                DayLogic.holidayCountdown(data, today, long = true)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = m.faint)
                 }
             }

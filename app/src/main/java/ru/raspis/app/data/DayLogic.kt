@@ -51,8 +51,11 @@ object DayLogic {
             return if (long) "$k " + dayWord(k) else "$k дн."
         }
         holidayOn(data, today)?.let { h ->
-            val left = java.time.temporal.ChronoUnit.DAYS.between(today, LocalDate.parse(h.end)) + 1
-            return (if (long) "Каникулы: ещё " else "каникулы ещё ") + days(left)
+            // каникулы идут — сколько дней до учёбы (первый учебный день после каникул)
+            var back = LocalDate.parse(h.end).plusDays(1)
+            while (back.dayOfWeek == java.time.DayOfWeek.SUNDAY || holidayOn(data, back) != null) back = back.plusDays(1)
+            val left = java.time.temporal.ChronoUnit.DAYS.between(today, back)
+            return (if (long) "До учёбы " else "до учёбы ") + days(left)
         }
         val next = data.holidays.mapNotNull { h -> runCatching { LocalDate.parse(h.start) }.getOrNull() }
             .filter { it > today }.minOrNull()
