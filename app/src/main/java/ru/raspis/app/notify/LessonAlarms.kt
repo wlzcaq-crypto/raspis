@@ -165,6 +165,7 @@ class SystemEventsReceiver : BroadcastReceiver() {
         MuteController.reschedule(context)
         ru.raspis.app.notify.LiveLesson.reschedule(context)
         ru.raspis.app.notify.EveningHomework.reschedule(context)
+        ru.raspis.app.notify.SmartAlarm.reschedule(context)
         ru.raspis.app.notify.LessonCalendar.sync(context)
         val pr = goAsync()
         AppScope.launch {

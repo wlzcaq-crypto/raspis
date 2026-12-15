@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:name=".App"
@@ -101,6 +103,16 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/tomorrow_widget_info" />
         </receiver>
+
+        <activity
+            android:name=".notify.AlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="ru.raspis.app.alarm" />
+        <receiver android:name=".notify.AlarmReceiver" android:exported="false" />
 
         <receiver android:name=".widget.TickReceiver" android:exported="false" />
         <receiver android:name=".notify.LessonAlarmReceiver" android:exported="false" />

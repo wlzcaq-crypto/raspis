@@ -216,6 +216,8 @@ fun ScheduleScreen(
     val slots = DayLogic.slotsFor(data, selected)
     val minute = now.hour * 60 + now.minute
     val isTodaySel = selected == today
+    var overslept by remember { mutableStateOf(false) }
+    if (overslept) OversleepDialog(data, now) { overslept = false }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -241,6 +243,9 @@ fun ScheduleScreen(
                 Text(sub, style = MaterialTheme.typography.bodyMedium, color = m.dim)
                 DayLogic.holidayCountdown(data, today, long = true)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = m.faint)
+                }
+                if (isTodaySel && DayLogic.oversleep(data, now) != null) {
+                    MonoPill("Проспал?", false, Modifier.padding(top = 8.dp)) { overslept = true }
                 }
             }
         }
@@ -697,3 +702,51 @@ private fun HomeworkItem(data: AppData, hw: Homework, today: LocalDate, onOpen: 
 
 internal fun weekRange(a: LocalDate, b: LocalDate): String =
     if (a.month == b.month) "${a.dayOfMonth}–${fmtDate(b)}" else "${fmtDate(a)} – ${fmtDate(b)}"
+
+@Composable
+private fun OversleepDialog(data: AppData, now: LocalDateTime, onDismiss: () -> Unit) {
+    val m = LocalMono.current
+    val o = DayLogic.oversleep(data, now)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Проспал?") },
+        text = {
+            Column {
+                if (o == null) {
+                    Text("Сегодня уроки уже закончились.")
+                } else {
+                    Text(
+                        "Если начнёшь собираться сейчас (сборы и дорога — ${data.commuteMin} мин), будешь в школе в ${fmtTime(o.arrival)}.",
+                        color = m.dim,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    val t = o.target
+                    if (t != null) {
+                        Text("Успеваешь к ${t.no} уроку", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${t.lesson.subject} в ${fmtTime(t.bell.start)}" + (t.lesson.room.takeIf { it.isNotBlank() }?.let { ", каб. $it" } ?: ""),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            if (o.slackMin == 0) "Впритык — выходи прямо сейчас." else "В запасе ${o.slackMin} мин.",
+                            color = m.dim, modifier = Modifier.padding(top = 4.dp),
+                        )
+                    } else {
+                        Text("Ни к одному уроку целиком уже не успеть.", style = MaterialTheme.typography.titleMedium)
+                    }
+                    o.lateFor?.let { l ->
+                        Text(
+                            "На ${l.no} урок (${l.lesson.subject}) опоздаешь на ${o.lateBy} мин.",
+                            color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                    Text(
+                        "Время сборов меняется в Настройки → «Утро».",
+                        style = MaterialTheme.typography.bodySmall, color = m.faint, modifier = Modifier.padding(top = 14.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Понятно") } },
+    )
+}

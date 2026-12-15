@@ -80,6 +80,7 @@ object Repo {
         ru.raspis.app.notify.LiveLesson.reschedule(app)
         ru.raspis.app.notify.EveningHomework.reschedule(app)
         ru.raspis.app.notify.LessonCalendar.sync(app)
+        ru.raspis.app.notify.SmartAlarm.reschedule(app)
         AppScope.launch { WidgetUpdater.updateNow(app) }
     }
 

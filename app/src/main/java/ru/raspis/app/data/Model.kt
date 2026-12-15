@@ -71,6 +71,9 @@ data class Holiday(
 )
 
 @Serializable
+data class Friend(val id: Long, val name: String, val schedule: Schedule)
+
+@Serializable
 data class AppData(
     val schedule: Schedule = EmptySchedule.value,
     val homework: List<Homework> = emptyList(),
@@ -99,6 +102,14 @@ data class AppData(
     val gradeNorms: Map<String, Int> = emptyMap(),
     /** Как считать норму оценок: half — полугодие, quarter — четверть, off — не показывать. */
     val gradePeriod: String = "half",
+    /** Сколько минут нужно, чтобы собраться и дойти до школы. */
+    val commuteMin: Int = 40,
+    /** Умный будильник по первому уроку. */
+    val alarmEnabled: Boolean = false,
+    /** Будить ещё раньше на столько минут (запас). */
+    val alarmExtraMin: Int = 0,
+    /** Расписания друзей для сравнения. */
+    val friends: List<Friend> = emptyList(),
     /** Сколько раз применялись встроенные пресеты (каникулы и т.п.). */
     val presetVersion: Int = 0,
 )

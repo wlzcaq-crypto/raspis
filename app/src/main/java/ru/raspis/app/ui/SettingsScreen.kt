@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import ru.raspis.app.data.relDay
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -216,6 +218,62 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
                         FilterChip(selected = data.notifyMinutes == m, onClick = { Repo.update(ctx) { it.copy(notifyMinutes = m) } }, label = { Text("$m мин") })
                     }
                 }
+            }
+        }
+
+        Section("Утро") {
+            var editCommute by remember { mutableStateOf(false) }
+            Text("Сколько нужно, чтобы собраться и дойти до школы", style = MaterialTheme.typography.bodyLarge)
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val presets = listOf(20, 30, 40, 50, 60, 90)
+                presets.forEach { v -> MonoPill("$v мин", data.commuteMin == v) { Repo.update(ctx) { it.copy(commuteMin = v) } } }
+                MonoPill(if (data.commuteMin in presets) "Своё" else "${data.commuteMin} мин", data.commuteMin !in presets) { editCommute = true }
+            }
+            Text(
+                "Нужно для «Проспал?» в расписании и для будильника.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
+            )
+            SwitchRow(
+                "Умный будильник",
+                "Будит по первому уроку: за ${data.commuteMin + data.alarmExtraMin} мин до него. Нет уроков — молчит.",
+                data.alarmEnabled,
+            ) { on -> Repo.update(ctx) { it.copy(alarmEnabled = on) } }
+            if (data.alarmEnabled) {
+                Text("Будить ещё раньше на", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp))
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0, 10, 20, 30).forEach { v -> MonoPill(if (v == 0) "нет" else "$v мин", data.alarmExtraMin == v) { Repo.update(ctx) { it.copy(alarmExtraMin = v) } } }
+                }
+                val next = remember(data) { ru.raspis.app.notify.SmartAlarm.nextTime(ctx) }
+                Text(
+                    next?.let { "Следующий: ${relDay(it.toLocalDate()).replaceFirstChar { c -> c.uppercase() }} в %02d:%02d".format(it.hour, it.minute) } ?: "В ближайшие 3 недели уроков нет",
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp),
+                )
+                if (!ru.raspis.app.notify.SmartAlarm.canFullScreen(ctx)) {
+                    TextButton(onClick = { runCatching { ctx.startActivity(ru.raspis.app.notify.SmartAlarm.fullScreenSettings(ctx)) } }) {
+                        Text("Разрешить будильник на весь экран")
+                    }
+                }
+            }
+            if (editCommute) {
+                var v by remember { mutableStateOf(data.commuteMin.toString()) }
+                AlertDialog(
+                    onDismissRequest = { editCommute = false },
+                    title = { Text("Сборы и дорога") },
+                    text = {
+                        OutlinedTextField(
+                            v, { t -> v = t.filter { it.isDigit() }.take(3) },
+                            label = { Text("Минут") }, singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            v.toIntOrNull()?.takeIf { it in 5..240 }?.let { n -> Repo.update(ctx) { it.copy(commuteMin = n) } }
+                            editCommute = false
+                        }) { Text("Сохранить") }
+                    },
+                    dismissButton = { TextButton(onClick = { editCommute = false }) { Text("Отмена") } },
+                )
             }
         }
 

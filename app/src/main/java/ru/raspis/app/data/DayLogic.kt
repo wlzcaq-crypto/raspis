@@ -44,6 +44,26 @@ object DayLogic {
         return data.holidays.firstOrNull { s >= it.start && s <= it.end }
     }
 
+    /** «Проспал»: к какому уроку успеваешь, если выйти/собираться прямо сейчас. */
+    data class Oversleep(val arrival: Int, val target: Slot?, val slackMin: Int, val lateFor: Slot?, val lateBy: Int)
+
+    fun oversleep(data: AppData, now: LocalDateTime): Oversleep? {
+        val slots = slotsFor(data, now.toLocalDate())
+        if (slots.isEmpty()) return null
+        val minute = now.hour * 60 + now.minute
+        if (minute >= slots.last().bell.end) return null
+        val arrival = minute + data.commuteMin
+        val target = slots.firstOrNull { it.bell.start >= arrival }
+        val late = slots.firstOrNull { it.bell.start < arrival && arrival < it.bell.end }
+        return Oversleep(arrival, target, target?.let { it.bell.start - arrival } ?: 0, late, late?.let { arrival - it.bell.start } ?: 0)
+    }
+
+    /** Когда будить: первый урок минус сборы и запас. null — в этот день уроков нет. */
+    fun wakeMinute(data: AppData, date: LocalDate): Int? {
+        val first = slotsFor(data, date).firstOrNull() ?: return null
+        return (first.bell.start - data.commuteMin - data.alarmExtraMin).coerceAtLeast(0)
+    }
+
     /** «до каникул 12 дн.» / «каникулы ещё 5 дн.»; null — неизвестно. [long] — полными словами. */
     fun holidayCountdown(data: AppData, today: LocalDate, long: Boolean = false): String? {
         fun days(n: Long): String {

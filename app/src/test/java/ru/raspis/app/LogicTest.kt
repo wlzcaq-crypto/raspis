@@ -170,4 +170,16 @@ class LogicTest {
         assertNull(g.numeric)
         assertFalse(ru.raspis.app.diary.Grade("2", "2026-12-10", "Алгебра", "4", "Контрольная работа").isFinal)
     }
+
+    @Test
+    fun oversleepAndWake() {
+        val data = AppData(schedule = DefaultSchedule.value, commuteMin = 40)
+        val mon = LocalDate.of(2026, 12, 14)
+        val first = DayLogic.slotsFor(data, mon).first()
+        assertEquals(first.bell.start - 40, DayLogic.wakeMinute(data, mon))
+        assertNull(DayLogic.wakeMinute(data, LocalDate.of(2026, 12, 20))) // воскресенье
+        val o = DayLogic.oversleep(data, mon.atTime(8, 30))!!
+        assertEquals(9 * 60 + 10, o.arrival)
+        assertTrue(o.target!!.bell.start >= o.arrival)
+    }
 }
