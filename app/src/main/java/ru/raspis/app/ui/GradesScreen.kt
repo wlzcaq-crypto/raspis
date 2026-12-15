@@ -68,6 +68,7 @@ fun GradesScreen(data: AppData) {
     var confirmLogout by remember { mutableStateOf(false) }
     var openGrade by remember { mutableStateOf<Grade?>(null) }
     var editNorm by remember { mutableStateOf<GradeNorms.Norm?>(null) }
+    var forecast by remember { mutableStateOf<Pair<String, List<Grade>>?>(null) }
     val norms = remember(data.schedule, data.gradeNorms, st.grades) { GradeNorms.compute(data, st.grades, AppClock.today()) }
     val connected = remember(st) { DiarySync.isConnected(ctx) }
     val loginSpb = { ctx.startActivity(DiaryLoginActivity.intent(ctx, DiarySync.SRC_SPB)) }
@@ -164,6 +165,9 @@ fun GradesScreen(data: AppData) {
             }
         }
 
+        if (AverageStats.weekly(st.grades, AppClock.today()).count { it.avg != null } >= 2) {
+            item { AverageChartCard(st.grades) }
+        }
         val bySubject = st.grades.groupBy { it.subject }.toList()
             .sortedBy { it.first.lowercase() }
         if (bySubject.isEmpty()) {
@@ -195,7 +199,7 @@ fun GradesScreen(data: AppData) {
         }
         items(bySubject, key = { "s_" + it.first }) { (subj, list) ->
             val n = norms.firstOrNull { ru.raspis.app.diary.SubjectMatch.matches(it.subject, subj) }
-            SubjectGrades(data, subj, list, n, onNorm = { editNorm = n }) { openGrade = it }
+            SubjectGrades(data, subj, list, n, onNorm = { editNorm = n }, onForecast = { forecast = subj to list }) { openGrade = it }
         }
 
         val today = AppClock.today()
@@ -239,6 +243,7 @@ fun GradesScreen(data: AppData) {
     }
 
     openGrade?.let { g -> GradeDetailsDialog(g) { openGrade = null } }
+    forecast?.let { (subj, list) -> GradeForecastDialog(subj, list) { forecast = null } }
 
     editNorm?.let { n ->
         var value by remember(n.subject) { mutableStateOf(n.need.toString()) }
@@ -291,7 +296,7 @@ private fun syncText(ms: Long): String {
 }
 
 @Composable
-private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>, norm: GradeNorms.Norm?, onNorm: () -> Unit, onGrade: (Grade) -> Unit) {
+private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>, norm: GradeNorms.Norm?, onNorm: () -> Unit, onForecast: () -> Unit, onGrade: (Grade) -> Unit) {
     val m = LocalMono.current
     val avg = DiarySync.average(list)
     MonoCard(Modifier.fillMaxWidth()) {
@@ -304,13 +309,21 @@ private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>, nor
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 list.sortedByDescending { it.date }.take(30).forEach { g -> GradeChip(g) { onGrade(g) } }
             }
-            if (norm != null) {
-                Text(
-                    "${norm.periodName}: ${norm.have} из ${norm.need}" + if (norm.missing > 0) " · не хватает ${norm.missing}" else " · норма есть",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (norm.missing > 0) MaterialTheme.colorScheme.error else m.dim,
-                    modifier = Modifier.padding(top = 8.dp).clickable(onClick = onNorm),
-                )
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (norm != null) {
+                    Text(
+                        "${norm.periodName}: ${norm.have} из ${norm.need}" + if (norm.missing > 0) " · не хватает ${norm.missing}" else " · норма есть",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (norm.missing > 0) MaterialTheme.colorScheme.error else m.dim,
+                        modifier = Modifier.weight(1f).clickable(onClick = onNorm),
+                    )
+                } else Spacer(Modifier.weight(1f))
+                if (list.any { it.numeric != null }) {
+                    Text(
+                        "Прогноз →", style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onForecast).padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }

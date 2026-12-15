@@ -118,4 +118,37 @@ class LogicTest {
         assertFalse(m.matches("Литература", "Русский язык"))
         assertFalse(m.matches("Геометрия", "География"))
     }
+
+    @Test
+    fun gradeForecast() {
+        val f = ru.raspis.app.ui.GradeForecast
+        // 3, 4 → средний 3.5 → уже «4»
+        assertEquals(0, f.needed(listOf(3, 4), 4, 5))
+        // 3, 3 → до 4.5 пятёрками: (4.5*2 - 6) / 0.5 = 6
+        assertEquals(6, f.needed(listOf(3, 3), 5, 5))
+        // четвёрками до «5» не дотянуть
+        assertNull(f.needed(listOf(3, 3), 5, 4))
+        // 5,5,5,5 → можно одну двойку: (20 - 18)/2.5 = 0.8 → 0; 5×6 → (30-27)/2.5 = 1
+        assertEquals(1, f.spareTwos(listOf(5, 5, 5, 5, 5, 5), 5))
+        assertEquals(listOf(5, 4, 5), f.parseMarks("5 4 5"))
+    }
+
+    @Test
+    fun holidayCountdown() {
+        val data = AppData(schedule = DefaultSchedule.value, holidays = listOf(Holiday(1, "2026-12-29", "2027-01-11", "Зимние")))
+        assertEquals("до каникул 14 дн.", DayLogic.holidayCountdown(data, LocalDate.of(2026, 12, 15)))
+        assertEquals("До каникул 1 день", DayLogic.holidayCountdown(data, LocalDate.of(2026, 12, 28), long = true))
+        assertEquals("каникулы ещё 2 дн.", DayLogic.holidayCountdown(data, LocalDate.of(2027, 1, 10)))
+    }
+
+    @Test
+    fun strayHomeworkShowsOnLesson() {
+        val base = AppData(schedule = DefaultSchedule.value)
+        val day = LocalDate.of(2026, 12, 14)
+        val slot = DayLogic.slotsFor(base, day).first()
+        // задание записано на несуществующий номер урока того же предмета
+        val hw = Homework(id = 1, date = day.toString(), lessonNo = 9, subject = slot.lesson.subject, text = "x")
+        val data = base.copy(homework = listOf(hw))
+        assertEquals("x", DayLogic.slotsFor(data, day).first().homework?.text)
+    }
 }

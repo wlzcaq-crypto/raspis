@@ -44,6 +44,30 @@ object DayLogic {
         return data.holidays.firstOrNull { s >= it.start && s <= it.end }
     }
 
+    /** «до каникул 12 дн.» / «каникулы ещё 5 дн.»; null — неизвестно. [long] — полными словами. */
+    fun holidayCountdown(data: AppData, today: LocalDate, long: Boolean = false): String? {
+        fun days(n: Long): String {
+            val k = n.toInt()
+            return if (long) "$k " + dayWord(k) else "$k дн."
+        }
+        holidayOn(data, today)?.let { h ->
+            val left = java.time.temporal.ChronoUnit.DAYS.between(today, LocalDate.parse(h.end)) + 1
+            return (if (long) "Каникулы: ещё " else "каникулы ещё ") + days(left)
+        }
+        val next = data.holidays.mapNotNull { h -> runCatching { LocalDate.parse(h.start) }.getOrNull() }
+            .filter { it > today }.minOrNull()
+            ?: if (today.monthValue in 1..5) LocalDate.of(today.year, 5, 27) else null
+        next ?: return null
+        val n = java.time.temporal.ChronoUnit.DAYS.between(today, next)
+        if (n <= 0) return null
+        return (if (long) "До каникул " else "до каникул ") + days(n)
+    }
+
+    fun dayWord(n: Int): String {
+        val m10 = n % 10; val m100 = n % 100
+        return when { m100 in 11..14 -> "дней"; m10 == 1 -> "день"; m10 in 2..4 -> "дня"; else -> "дней" }
+    }
+
     /** Непустые уроки на дату (с учётом каникул и выходных). */
     fun slotsFor(data: AppData, date: LocalDate): List<Slot> {
         val idx = dayIndex(date)

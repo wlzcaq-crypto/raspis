@@ -147,7 +147,9 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
         requests.value = null
     }
 
-    var whatsNew by remember { mutableStateOf(WhatsNew.shouldShow(ctx)) }
+    var onboarding by remember { mutableStateOf(Onboarding.shouldShow(ctx)) }
+    var whatsNew by remember { mutableStateOf(!onboarding && WhatsNew.shouldShow(ctx)) }
+    if (onboarding) OnboardingDialog { Onboarding.markDone(ctx); WhatsNew.markSeen(ctx); onboarding = false }
     if (whatsNew) WhatsNewDialog { WhatsNew.markSeen(ctx); whatsNew = false }
     var crash by remember { mutableStateOf(ru.raspis.app.report.BugReport.pendingCrash(ctx)) }
     crash?.let { c ->
@@ -237,6 +239,9 @@ fun ScheduleScreen(
                     }
                 }
                 Text(sub, style = MaterialTheme.typography.bodyMedium, color = m.dim)
+                if (holiday == null) DayLogic.holidayCountdown(data, today, long = true)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = m.faint)
+                }
             }
         }
         item {

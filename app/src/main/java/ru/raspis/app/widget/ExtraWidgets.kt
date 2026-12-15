@@ -91,7 +91,7 @@ class NextLessonWidget : GlanceAppWidget() {
                     if (h == null) {
                         Column(GlanceModifier.fillMaxSize().clickable(openApp()), verticalAlignment = Alignment.CenterVertically) {
                             T(v.holidayNow?.name ?: "Уроков нет", 15, bold = true)
-                            v.holidayNow?.let { T("до ${fmtDate(LocalDate.parse(it.end))}", 12, W.dim) }
+                            T(DayLogic.holidayCountdown(data, AppClock.today()) ?: "", 12, W.dim)
                         }
                         return@Frame
                     }
@@ -103,7 +103,10 @@ class NextLessonWidget : GlanceAppWidget() {
                         is NowState.OtherDay -> Triple(relDay(v.date).uppercase(), fmtTime(h.slot.bell.start), "")
                     }
                     Column(GlanceModifier.fillMaxSize().clickable(openLesson(h.slot))) {
-                        T(label, 10, W.dim, bold = true)
+                        Row(GlanceModifier.fillMaxWidth()) {
+                            T(label, 10, W.dim, bold = true, modifier = GlanceModifier.defaultWeight())
+                            if (wide) DayLogic.holidayCountdown(data, AppClock.today())?.let { T(it, 10, W.dim) }
+                        }
                         Row(verticalAlignment = Alignment.Bottom) {
                             T(big, if (wide) 34 else 30, bold = true)
                             if (small.isNotEmpty()) T(" $small", 13, W.dim, modifier = GlanceModifier.padding(bottom = 6.dp))

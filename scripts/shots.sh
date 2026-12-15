@@ -31,6 +31,7 @@ for theme in light dark; do
   start --es mode app --es open_date 2026-12-14 --ei open_lesson 5; shot "${theme}_3_lesson"
   start --es mode app --es open_tab grades;                         shot "${theme}_3b_grades"
   start --es mode app --es open_tab diary;                          shot "${theme}_1b_diary"
+  start --es mode app --es guide 1;                                 shot "${theme}_0_guide"
   start --es mode app --es open_tab settings;                       shot "${theme}_4_settings"
   start --es mode app --es open_tab editor;                         shot "${theme}_5_editor"
   start --es mode widgets1;                                         shot "${theme}_6_widgets" 25

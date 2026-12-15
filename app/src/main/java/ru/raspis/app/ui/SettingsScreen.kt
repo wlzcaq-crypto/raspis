@@ -124,6 +124,8 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
     var pickEvening by remember { mutableStateOf(false) }
     var showNews by remember { mutableStateOf(false) }
     if (showNews) WhatsNewDialog { showNews = false }
+    var showGuide by remember { mutableStateOf(false) }
+    if (showGuide) OnboardingDialog { showGuide = false }
     val calendarPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.all { it }) Repo.update(ctx) { it.copy(lockCalendar = true) }
         else Toast.makeText(ctx, "Без доступа к календарю уроки туда не добавить", Toast.LENGTH_LONG).show()
@@ -436,6 +438,7 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
         Section("Обновления") {
             UpdateSection()
             TextButton(onClick = { showNews = true }) { Text("Что нового в этой версии") }
+            TextButton(onClick = { showGuide = true }) { Text("Инструкция") }
         }
 
         Section("Что-то не работает?") {

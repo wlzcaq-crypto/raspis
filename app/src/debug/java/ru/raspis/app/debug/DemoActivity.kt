@@ -36,6 +36,10 @@ class DemoActivity : Activity() {
         super.onCreate(savedInstanceState)
         intent.getStringExtra("now")?.let { AppClock.override = LocalDateTime.parse(it) }
         getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("asked_notif", true).apply()
+        getSharedPreferences("ui", MODE_PRIVATE).edit().apply {
+            if (intent.getStringExtra("guide") == "1") { putBoolean("onboarded", false); remove("seen_version") }
+            else putBoolean("onboarded", true)
+        }.apply()
         if (intent.getBooleanExtra("seed", true)) seed()
 
         when (intent.getStringExtra("mode") ?: "app") {
