@@ -1,6 +1,7 @@
 package ru.raspis.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -101,5 +102,20 @@ class LogicTest {
     @Test fun homeworkAttachedToSlot() {
         val d = data.copy(homework = listOf(Homework(1, mon.toString(), 3, "Физика", "№5")))
         assertEquals("№5", DayLogic.slotsFor(d, mon).first { it.no == 3 }.homework!!.text)
+    }
+
+    @Test
+    fun diarySubjectsMatchSchedule() {
+        val m = ru.raspis.app.diary.SubjectMatch
+        assertTrue(m.matches("Англ. яз.", "Английский язык"))
+        assertTrue(m.matches("Алгебра", "Алгебра и начала математического анализа"))
+        assertTrue(m.matches("ВИС", "Вероятность и статистика"))
+        assertTrue(m.matches("ОБЗР", "Основы безопасности и защиты Родины"))
+        assertTrue(m.matches("РВ", "Разговоры о важном"))
+        assertTrue(m.matches("Физкультура", "Физическая культура"))
+        assertTrue(m.matches("Русский язык", "Русский язык"))
+        assertFalse(m.matches("Физика", "Физическая культура"))
+        assertFalse(m.matches("Литература", "Русский язык"))
+        assertFalse(m.matches("Геометрия", "География"))
     }
 }

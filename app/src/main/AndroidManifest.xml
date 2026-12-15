@@ -54,6 +54,12 @@
                 android:resource="@xml/schedule_widget_info" />
         </receiver>
 
+        <activity
+            android:name=".diary.DiaryLoginActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:label="Вход через Госуслуги" />
+
         <receiver android:name=".widget.TickReceiver" android:exported="false" />
         <receiver android:name=".notify.LessonAlarmReceiver" android:exported="false" />
         <receiver android:name=".notify.MuteReceiver" android:exported="false" />

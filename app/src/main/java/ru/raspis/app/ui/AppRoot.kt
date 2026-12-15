@@ -128,7 +128,8 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
         val r = req ?: return@LaunchedEffect
         when (r.tab) {
             "hw" -> tab = 1
-            "settings" -> tab = 2
+            "grades" -> tab = 2
+            "settings" -> tab = 3
             "editor" -> editor = EditorRequest(data.schedule, fromPhoto = false)
         }
         if (r.date != null) {
@@ -150,6 +151,7 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
             when (tab) {
                 0 -> ScheduleScreen(data, focus) { s -> sheet = SheetTarget(s.date, s.no, auto = true) }
                 1 -> HomeworkScreen(data, onOpen = { d, n, auto -> sheet = SheetTarget(d, n, auto) })
+                2 -> GradesScreen(data)
                 else -> SettingsScreen(data, onEdit = { editor = it })
             }
         }

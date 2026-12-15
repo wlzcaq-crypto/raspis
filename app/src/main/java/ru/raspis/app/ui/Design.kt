@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -287,7 +288,8 @@ fun MonoNavBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
     val items = listOf(
         Triple(Icons.Filled.DateRange, "Расписание", 0),
         Triple(Icons.Filled.Edit, "Домашка", 1),
-        Triple(Icons.Filled.Settings, "Настройки", 2),
+        Triple(Icons.Filled.Star, "Оценки", 2),
+        Triple(Icons.Filled.Settings, "Настройки", 3),
     )
     val shape = RoundedCornerShape(32.dp)
     Row(

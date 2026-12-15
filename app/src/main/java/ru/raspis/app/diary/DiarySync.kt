@@ -1,0 +1,259 @@
+package ru.raspis.app.diary
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import ru.raspis.app.R
+import ru.raspis.app.data.AppClock
+import ru.raspis.app.data.AppData
+import ru.raspis.app.data.DayLogic
+import ru.raspis.app.data.Homework
+import ru.raspis.app.data.Repo
+import ru.raspis.app.diary.DiaryApi.str
+import ru.raspis.app.ui.MainActivity
+import java.io.File
+import java.time.LocalDate
+import java.util.concurrent.TimeUnit
+
+@Serializable
+data class DiaryTask(val date: String, val subject: String, val text: String, val matched: Boolean)
+
+@Serializable
+data class Grade(val key: String, val date: String, val subject: String, val value: String, val type: String = "", val comment: String = "") {
+    val numeric: Int? get() = value.trim().toIntOrNull()?.takeIf { it in 1..5 }
+}
+
+@Serializable
+data class DiaryState(
+    val educationId: String = "",
+    val studentName: String = "",
+    val group: String = "",
+    val lastSync: Long = 0,
+    val lastError: String? = null,
+    val tasks: List<DiaryTask> = emptyList(),
+    val grades: List<Grade> = emptyList(),
+    /** Задания, уже перенесённые в домашку (чтобы не добавлять повторно после правки/удаления). */
+    val imported: Set<String> = emptySet(),
+)
+
+/** Синхронизация с ЭД СПб: домашка → в уроки расписания, оценки → вкладка «Оценки». */
+object DiarySync {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val mutex = Mutex()
+    private var flow: MutableStateFlow<DiaryState>? = null
+    private const val CHANNEL = "grades"
+
+    private fun file(ctx: Context) = File(ctx.applicationContext.filesDir, "diary.json")
+
+    @Synchronized
+    private fun flow(ctx: Context): MutableStateFlow<DiaryState> =
+        flow ?: MutableStateFlow(
+            runCatching { json.decodeFromString(DiaryState.serializer(), file(ctx).readText()) }.getOrDefault(DiaryState()),
+        ).also { flow = it }
+
+    fun state(ctx: Context): StateFlow<DiaryState> = flow(ctx)
+
+    private fun save(ctx: Context, s: DiaryState) {
+        flow(ctx).value = s
+        runCatching { file(ctx).writeText(json.encodeToString(DiaryState.serializer(), s)) }
+    }
+
+    fun isConnected(ctx: Context) = DiaryApi.token(ctx) != null
+
+    fun logout(ctx: Context) {
+        DiaryApi.logout(ctx)
+        val old = flow(ctx).value
+        save(ctx, DiaryState(imported = old.imported))
+        WorkManager.getInstance(ctx).cancelUniqueWork(WORK)
+    }
+
+    /** После входа: найти ученика и сразу синхронизировать. Возвращает null или текст ошибки. */
+    suspend fun onLoggedIn(ctx: Context, token: String): String? {
+        DiaryApi.saveToken(ctx, token)
+        return runCatching {
+            val st = DiaryApi.students(ctx)
+            if (st.isEmpty()) return "Вход выполнен, но в профиле нет учеников. Войди под учётной записью ученика или родителя."
+            val s = st.first()
+            save(ctx, flow(ctx).value.copy(educationId = s.educationId, studentName = s.name, group = s.group, lastError = null))
+            schedule(ctx)
+            sync(ctx, notifyNew = false)
+        }.getOrElse { it.message ?: "Ошибка" }
+    }
+
+    /** Возвращает null при успехе или текст ошибки. */
+    suspend fun sync(ctx: Context, notifyNew: Boolean = true): String? = mutex.withLock {
+        val app = ctx.applicationContext
+        val st = flow(app).value
+        if (DiaryApi.token(app) == null) return "Дневник не подключён"
+        if (st.educationId.isEmpty()) return "Ученик не выбран"
+        runCatching {
+            val today = AppClock.today()
+            val yearStart = LocalDate.of(if (today.monthValue >= 8) today.year else today.year - 1, 9, 1)
+            val lessons = DiaryApi.lessons(app, st.educationId, today.minusDays(7), today.plusDays(21))
+            val marksRaw = DiaryApi.marks(app, st.educationId, yearStart, today)
+
+            // ---- домашка ----
+            val tasks = mutableListOf<Triple<LocalDate, String, String>>()
+            for (row in lessons) {
+                val date = DiaryApi.parseDate(row.str("datetime_from", "date", "lesson_date", "date_from")) ?: continue
+                val subj = row.str("subject_name", "subject", "name") ?: continue
+                val list = (row["tasks"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                val texts = if (list != null) list.mapNotNull { it.str("task_name", "task", "name", "text", "description") }
+                else listOfNotNull(row.str("task", "homework", "hometask", "lesson_task", "task_name"))
+                texts.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { tasks += Triple(date, subj, it) }
+            }
+            var imported = st.imported
+            val diaryTasks = mutableListOf<DiaryTask>()
+            Repo.update(app) { d0 ->
+                var d = d0
+                val hw = d.homework.toMutableList()
+                for ((date, subj, text) in tasks) {
+                    val slot = DayLogic.slotsFor(d, date).firstOrNull { SubjectMatch.matches(it.lesson.subject, subj) }
+                    diaryTasks += DiaryTask(date.toString(), slot?.lesson?.subject ?: subj, text, slot != null)
+                    if (slot == null || date < today) continue
+                    val key = "${date}|${SubjectMatch.norm(subj)}|${text.hashCode()}"
+                    if (key in imported) continue
+                    imported = imported + key
+                    val i = hw.indexOfFirst { it.date == date.toString() && it.lessonNo == slot.no }
+                    if (i < 0) {
+                        hw += Homework(Repo.newId(), date.toString(), slot.no, slot.lesson.subject, text)
+                    } else if (!hw[i].text.contains(text)) {
+                        val old = hw[i].text.trim()
+                        hw[i] = hw[i].copy(text = if (old.isEmpty()) text else "$old\n$text")
+                    }
+                    d = d.copy(homework = hw.toList())
+                }
+                d.copy(homework = hw.toList())
+            }
+
+            // ---- оценки ----
+            val grades = marksRaw.mapNotNull { r ->
+                val code = r.str("estimate_type_code", "type_code", "estimate_value_code")
+                if (code == "30000" || code == "30001") return@mapNotNull null // пропуск / опоздание
+                val value = r.str("estimate_value_name", "value_name", "value", "mark", "estimate_value") ?: return@mapNotNull null
+                val date = DiaryApi.parseDate(r.str("date", "date_estimate", "lesson_date"))?.toString() ?: ""
+                val subj = r.str("subject_name", "subject") ?: "—"
+                val type = r.str("estimate_type_name", "type_name", "work_type") ?: ""
+                Grade(r.str("id") ?: "$date|$subj|$value|$type", date, subj, value, type, r.str("estimate_comment", "comment") ?: "")
+            }.distinctBy { it.key }.sortedByDescending { it.date }
+
+            val oldKeys = st.grades.map { it.key }.toSet()
+            val fresh = if (st.lastSync > 0) grades.filter { it.key !in oldKeys } else emptyList()
+            save(
+                app,
+                flow(app).value.copy(
+                    lastSync = System.currentTimeMillis(), lastError = null,
+                    tasks = diaryTasks.sortedBy { it.date }, grades = grades, imported = imported.takeLastSet(600),
+                ),
+            )
+            if (notifyNew && fresh.isNotEmpty()) notifyGrades(app, fresh)
+            null
+        }.getOrElse { e ->
+            val msg = e.message ?: "Нет связи с дневником"
+            save(app, flow(app).value.copy(lastError = msg))
+            msg
+        }
+    }
+
+    private fun Set<String>.takeLastSet(n: Int): Set<String> = if (size <= n) this else toList().takeLast(n).toSet()
+
+    private fun notifyGrades(ctx: Context, fresh: List<Grade>) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Новые оценки", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = Intent(ctx, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_TAB, "grades")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(ctx, 701, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val title = if (fresh.size == 1) "Новая оценка: ${fresh[0].value}" else "Новые оценки: ${fresh.size}"
+        val text = fresh.take(6).joinToString(" · ") { "${it.value} ${it.subject}" }
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_lesson)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(7, n) }
+    }
+
+    // ---- фон: раз в 3 часа ----
+    private const val WORK = "diary-sync"
+
+    fun schedule(ctx: Context) {
+        if (!isConnected(ctx)) return
+        val req = PeriodicWorkRequestBuilder<DiaryWorker>(3, TimeUnit.HOURS)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+    }
+
+    fun average(list: List<Grade>): Double? {
+        val n = list.mapNotNull { it.numeric }
+        return if (n.isEmpty()) null else n.average()
+    }
+}
+
+class DiaryWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
+    override suspend fun doWork(): Result {
+        DiarySync.sync(applicationContext)
+        return Result.success()
+    }
+}
+
+/** Сопоставление названий предметов из дневника («Английский язык») с расписанием («Англ. яз.»). */
+object SubjectMatch {
+    fun norm(s: String) = s.lowercase().replace('ё', 'е').replace(Regex("[^a-zа-я0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private val synonyms = listOf(
+        setOf("физкультура", "физическая культура", "фк"),
+        setOf("рв", "разговоры о важном"),
+        setOf("вис", "вероятность и статистика"),
+        setOf("обзр", "основы безопасности и защиты родины", "обж", "основы безопасности жизнедеятельности"),
+        setOf("ип", "индивидуальный проект"),
+        setOf("профориентация", "россия мои горизонты"),
+        setOf("англ яз", "английский язык", "иностранный язык английский", "иностранный язык английский язык"),
+        setOf("информатика", "информатика и икт"),
+        setOf("алгебра", "алгебра и начала математического анализа", "алгебра и начала анализа"),
+    )
+
+    fun matches(ours: String, diary: String): Boolean {
+        val a = norm(ours); val b = norm(diary)
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a == b) return true
+        if (synonyms.any { a in it && b in it }) return true
+        val wb = b.split(' ')
+        val abbr = wb.joinToString("") { it.take(1) }
+        val abbrShort = wb.filter { it.length > 2 }.joinToString("") { it.take(1) }
+        val ac = a.replace(" ", "")
+        if (ac.length in 2..6 && (ac == abbr || ac == abbrShort)) return true
+        val wa = a.split(' ')
+        if (wa.size <= wb.size && wa.indices.all { i -> wa[i].length >= (if (i == 0) 3 else 2) && wb[i].startsWith(wa[i]) }) return true
+        val wa2 = wb; val wb2 = a.split(' ')
+        return wa2.size <= wb2.size && wa2.indices.all { i -> wa2[i].length >= (if (i == 0) 3 else 2) && wb2[i].startsWith(wa2[i]) }
+    }
+}
