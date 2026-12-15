@@ -47,6 +47,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -246,6 +247,76 @@ fun LessonSheet(data: AppData, t: SheetTarget, onDismiss: () -> Unit) {
         }
     }
 
+    // ---- сканер домашки: фото доски/учебника → текст → §, №, стр. ----
+    var scanAsk by remember { mutableStateOf(false) }
+    var scanUri by remember { mutableStateOf<Uri?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    var scanResult by remember { mutableStateOf<Pair<Uri, String>?>(null) }
+    var scanCamUri by remember { mutableStateOf<Uri?>(null) }
+    val scanCamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) scanCamUri?.let { scanUri = it }
+    }
+    val scanGallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) scanUri = u }
+    fun launchScanCamera() {
+        val dir = File(ctx.cacheDir, "camera").apply { mkdirs() }
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(dir, "scan.jpg"))
+        scanCamUri = uri
+        runCatching { scanCamera.launch(uri) }.onFailure { Toast.makeText(ctx, "Камера недоступна", Toast.LENGTH_SHORT).show() }
+    }
+    scanUri?.let { u ->
+        CropDialog(u, "Где написана домашка?", onDone = { rect ->
+            scanUri = null
+            scanning = true
+            scope.launch {
+                val res = runCatching { withContext(Dispatchers.Default) { ru.raspis.app.ocr.Ocr.readText(ctx, u, rect) } }
+                scanning = false
+                res.onSuccess { raw ->
+                    val hw = ru.raspis.app.ocr.HwExtract.extract(raw)
+                    if (hw.isBlank()) Toast.makeText(ctx, "Не получилось прочитать текст — попробуй сфоткать ближе и ровнее", Toast.LENGTH_LONG).show()
+                    else scanResult = u to hw
+                }.onFailure { Toast.makeText(ctx, "Ошибка распознавания: ${it.message}", Toast.LENGTH_LONG).show() }
+            }
+        }, onCancel = { scanUri = null })
+    }
+    if (scanAsk) {
+        AlertDialog(
+            onDismissRequest = { scanAsk = false },
+            title = { Text("Сканер домашки") },
+            text = { Text("Сфоткай доску или страницу учебника — найду параграфы, номера, страницы и упражнения и запишу их сюда.") },
+            confirmButton = { TextButton(onClick = { scanAsk = false; launchScanCamera() }) { Text("Камера") } },
+            dismissButton = { TextButton(onClick = { scanAsk = false; scanGallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Из галереи") } },
+        )
+    }
+    scanResult?.let { (u, found) ->
+        var edit by remember(found) { mutableStateOf(found) }
+        var keepPhoto by remember(found) { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { scanResult = null },
+            title = { Text("Нашёл на фото") },
+            text = {
+                Column {
+                    OutlinedTextField(edit, { edit = it }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    Row(Modifier.padding(top = 8.dp).clickable { keepPhoto = !keepPhoto }, verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(keepPhoto, { keepPhoto = it })
+                        Text("Прикрепить и само фото")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val add = edit.trim()
+                    if (add.isNotEmpty()) text = if (text.isBlank()) add else text.trimEnd() + "\n" + add
+                    if (keepPhoto) scope.launch {
+                        val name = withContext(Dispatchers.IO) { HwPhotos.import(ctx, u) }
+                        if (name != null) { photos.add(name); added.add(name) }
+                    }
+                    scanResult = null
+                }) { Text("Записать") }
+            },
+            dismissButton = { TextButton(onClick = { scanResult = null }) { Text("Отмена") } },
+        )
+    }
+
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         // Свайп вниз / тап мимо / «назад» — сохраняем, а не теряем
@@ -332,6 +403,7 @@ fun LessonSheet(data: AppData, t: SheetTarget, onDismiss: () -> Unit) {
                     AddTile("Галерея") { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 }
                 item { AddTile("Камера") { launchCamera() } }
+                item { AddTile(if (scanning) "Читаю…" else "Скан ДЗ") { if (!scanning) scanAsk = true } }
             }
 
             if (loadedFrom != null || text.isNotBlank() || photos.isNotEmpty()) {

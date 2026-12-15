@@ -204,4 +204,13 @@ class LogicTest {
         assertTrue(c.together.isNotEmpty())
         assertTrue(c.together.all { it.len >= 5 })
     }
+
+    @Test
+    fun homeworkScanner() {
+        val r = ru.raspis.app.ocr.HwExtract.extract("Тема: Векторы\nД/З: §12, № 45-48, стр. 34\nВыучить определения")
+        assertTrue(r, r.contains("§ 12"))
+        assertTrue(r, r.contains("№ 45-48"))
+        assertTrue(r, r.contains("стр. 34"))
+        assertTrue(r, r.contains("Выучить определения"))
+    }
 }

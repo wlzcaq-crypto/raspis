@@ -68,6 +68,32 @@ object Ocr {
         return out
     }
 
+    /** Просто текст с фото (для сканера домашки). */
+    fun readText(ctx: Context, uri: Uri, crop: android.graphics.RectF? = null): String {
+        val root = ensureData(ctx)
+        val full = loadBitmap(ctx, uri)
+        val src = if (crop == null) full else {
+            val l = (crop.left * full.width).toInt().coerceIn(0, full.width - 1)
+            val t = (crop.top * full.height).toInt().coerceIn(0, full.height - 1)
+            val r = (crop.right * full.width).toInt().coerceIn(l + 1, full.width)
+            val b = (crop.bottom * full.height).toInt().coerceIn(t + 1, full.height)
+            Bitmap.createBitmap(full, l, t, r - l, b - t).also { if (it !== full) full.recycle() }
+        }
+        val img = prepare(src)
+        if (img !== src) src.recycle()
+        val tess = TessBaseAPI()
+        try {
+            check(tess.init(root.absolutePath, "rus")) { "Не удалось запустить распознавание" }
+            tess.setVariable("user_defined_dpi", "300")
+            tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
+            tess.setImage(img)
+            return tess.getUTF8Text().orEmpty()
+        } finally {
+            tess.recycle()
+            img.recycle()
+        }
+    }
+
     /** [crop] — доля картинки (0..1): left, top, right, bottom. */
     fun recognize(ctx: Context, uri: Uri, template: Schedule, crop: android.graphics.RectF? = null): OcrParser.Result {
         val root = ensureData(ctx)
@@ -255,5 +281,37 @@ object OcrParser {
                 else -> it
             }
         }.joinToString("")
+    }
+}
+
+/** Из текста с доски/учебника достаём саму домашку: параграфы, номера, страницы, упражнения. */
+object HwExtract {
+    private val num = """\d{1,4}(?:\s*[-–—]\s*\d{1,4})?(?:\s*[,;и]\s*\d{1,4}(?:\s*[-–—]\s*\d{1,4})?)*"""
+    private val patterns = listOf(
+        Regex("""(?:§|\$|параграф|пар\.|п\.)\s*$num""", RegexOption.IGNORE_CASE) to "§",
+        Regex("""(?:№|N[o°]?|Ns)\s*$num""", RegexOption.IGNORE_CASE) to "№",
+        Regex("""(?:стр\.?|страниц[аы]|с\.)\s*$num""", RegexOption.IGNORE_CASE) to "стр.",
+        Regex("""(?:упр\.?|упражнени[ея])\s*$num""", RegexOption.IGNORE_CASE) to "упр.",
+        Regex("""(?:задач[аи]|зад\.)\s*$num""", RegexOption.IGNORE_CASE) to "задачи",
+        Regex("""(?:вопрос[ы]?|в\.)\s*$num""", RegexOption.IGNORE_CASE) to "вопросы",
+    )
+    private val keywords = listOf("д/з", "дз", "домашн", "выуч", "прочит", "повтор", "реши", "написа", "подготов", "сочинени", "доклад", "конспект", "пересказ")
+    private val numbers = Regex(num)
+
+    fun extract(text: String): String {
+        val parts = mutableListOf<String>()
+        for ((re, label) in patterns) {
+            re.findAll(text).forEach { m ->
+                val n = numbers.find(m.value.drop(1))?.value?.replace(Regex("""\s+"""), " ")?.trim() ?: return@forEach
+                val item = "$label $n"
+                if (item !in parts) parts += item
+            }
+        }
+        val lines = text.lines().map { it.trim() }.filter { it.length > 3 }
+        val wordy = lines.filter { l -> keywords.any { l.lowercase().replace('ё', 'е').contains(it) } }
+            .filter { l -> parts.none { p -> l.contains(p.substringAfter(' ')) } || l.length > 25 }
+        val out = (parts + wordy).distinct()
+        if (out.isNotEmpty()) return out.joinToString("; ")
+        return lines.joinToString(" ").take(300)
     }
 }
