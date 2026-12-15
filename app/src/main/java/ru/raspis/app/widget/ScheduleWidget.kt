@@ -196,7 +196,7 @@ private fun WidgetContent(data: AppData, v: DayView, now: LocalDateTime) {
                 else GlanceModifier.cornerRadius(24.dp),
             )
             .background(ImageProvider(R.drawable.widget_bg))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = if (size.height < 100.dp) 4.dp else 10.dp),
     ) {
         when {
             v.slots.isEmpty() -> Empty(v)
@@ -290,7 +290,7 @@ private fun NowNext(data: AppData, v: DayView, wide: Boolean) {
             Column(GlanceModifier.defaultWeight()) {
                 T(h.slot.lesson.subject, if (wide) 21 else 18, bold = true)
                 val room = roomText(h.slot)
-                T(if (room.isNotEmpty()) "каб. $room · ${h.sub}" else h.sub, 12, W.dim, maxLines = 2)
+                T(if (room.isNotEmpty()) "каб. $room · ${h.sub}" else h.sub, 12, W.dim, maxLines = 1)
             }
         }
         val cur = v.now

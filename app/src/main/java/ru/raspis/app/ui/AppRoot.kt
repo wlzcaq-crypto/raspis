@@ -449,7 +449,7 @@ fun LessonSheet(data: AppData, t: SheetTarget, onDismiss: () -> Unit) {
                 if (next != null) {
                     FilterChip(
                         selected = useNext, onClick = { useNext = true },
-                        label = { Text("К следующему: ${relDay(next.date)}") },
+                        label = { Text("К следующему: ${relDay(next.date)}, ${next.no} урок") },
                     )
                 }
             }

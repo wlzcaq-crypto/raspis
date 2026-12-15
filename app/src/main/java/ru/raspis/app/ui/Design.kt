@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
@@ -167,8 +168,9 @@ fun MonoBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.
                     center = Offset(size.width * 0.5f, -size.width * 0.15f),
                 )
             },
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides m.text) { content() }
+    }
 }
 
 /** Карточка: тонкая светящаяся рамка, лёгкий градиент. */
@@ -186,8 +188,9 @@ fun MonoCard(
             .background(Brush.verticalGradient(listOf(m.cardTop, m.card)))
             .border(1.dp, m.border, shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides m.text) { content() }
+    }
 }
 
 /** Главная карточка «сейчас»: перелив бело-серого градиента и мягкое свечение. */
