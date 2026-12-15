@@ -216,6 +216,15 @@ object DiarySync {
                 val key = "${date}|${SubjectMatch.norm(subj)}|${text.hashCode()}"
                 if (key in imported) continue
                 imported = imported + key
+                // то же задание раньше могло попасть не на ту дату (бралась дата создания) — убираем старую копию
+                for (j in hw.indices.reversed()) {
+                    val h = hw[j]
+                    if (h.date == date.toString() || !SubjectMatch.matches(h.subject, subj) || h.photos.isNotEmpty()) continue
+                    val lines = h.text.split('\n')
+                    if (lines.none { it.trim() == text.trim() }) continue
+                    val rest = lines.filter { it.trim() != text.trim() }.joinToString("\n").trim()
+                    if (rest.isEmpty()) hw.removeAt(j) else hw[j] = h.copy(text = rest)
+                }
                 val i = hw.indexOfFirst { it.date == date.toString() && it.lessonNo == slot.no }
                 if (i < 0) {
                     hw += Homework(Repo.newId(), date.toString(), slot.no, slot.lesson.subject, text, done = date < today)

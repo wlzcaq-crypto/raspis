@@ -158,7 +158,7 @@ object MySchoolApi {
             when {
                 type.contains("homework") -> items.forEach { o ->
                     val subj = subject(o) ?: return@forEach
-                    val date = date(o, prefer = listOf("prepared_for", "date_to", "deadline", "to", "lesson_date", "homework_date", "date")) ?: return@forEach
+                    val date = date(o, prefer = listOf("plan_ready_date", "ready_date", "prepared_for", "date_to", "deadline", "lesson_date", "homework_date", "issue_date")) ?: return@forEach
                     val text = text(o, exclude = subj) ?: return@forEach
                     tasks += Triple(date, subj, text)
                 }
@@ -173,11 +173,22 @@ object MySchoolApi {
                 }
                 type.contains("mark") && !type.contains("pmark") && !type.contains("ymark") -> items.forEach { o ->
                     val subj = subject(o) ?: return@forEach
+                    val date = date(o, prefer = listOf("mark_date", "lesson_date", "date", "start_datetime", "created")) ?: LocalDate.MIN
+                    val id = (o["obj_id"] ?: o["id"] ?: o["marks_id"] ?: o["mark_id"])?.let { (it as? JsonPrimitive)?.contentOrNull }
+                    val type2 = strOf(o, "work_type_description", "work_type_value", "control_form", "work_type", "mark_type", "type_name", "form", "type") ?: ""
+                    val work = strOf(o, "work_name")
+                    val comment = listOfNotNull(work?.takeIf { it != type2 }, strOf(o, "comment")).joinToString(" · ")
+                    val ds = if (date == LocalDate.MIN) "" else date.toString()
+                    // «Моя школа»: mark_value1 и (для двойной отметки, например 5/4) mark_value2
+                    val v1 = strOf(o, "mark_value1")
+                    if (v1 != null) {
+                        listOfNotNull(v1, strOf(o, "mark_value2")).forEachIndexed { i, v ->
+                            if (v.length <= 6) grades += Grade((id ?: "$ds|$subj|$v|$type2") + if (i > 0) "#2" else "", ds, subj, v, type2, comment)
+                        }
+                        return@forEach
+                    }
                     val value = markValue(o) ?: return@forEach
-                    val date = date(o, prefer = listOf("date", "lesson_date", "created")) ?: LocalDate.MIN
-                    val id = (o["obj_id"] ?: o["id"] ?: o["mark_id"])?.let { (it as? JsonPrimitive)?.contentOrNull }
-                    val type2 = strOf(o, "control_form", "work_type", "mark_type", "type_name", "form", "type") ?: ""
-                    grades += Grade(id ?: "$date|$subj|$value|$type2", if (date == LocalDate.MIN) "" else date.toString(), subj, value, type2)
+                    grades += Grade(id ?: "$ds|$subj|$value|$type2", ds, subj, value, type2, comment)
                 }
             }
         }

@@ -151,4 +151,15 @@ class LogicTest {
         val data = base.copy(homework = listOf(hw))
         assertEquals("x", DayLogic.slotsFor(data, day).first().homework?.text)
     }
+
+    @Test
+    fun mySchoolMarksAndHomework() {
+        val json = """[{"obj_type":"student_marks","data":[{"id":"m1","subject_name":"Алгебра","mark_value1":"5","mark_value2":"4","mark_date":"2026-12-10","work_type_description":"Контрольная работа","work_name":"КР №3","comment":"","create_datetime":"2026-12-11T10:00:00"}]},
+          {"obj_type":"student_homeworks_materials","data":[{"id":"h1","subject_name":"Физика","description":"§14, задачи 3-5","create_datetime":"2026-12-08T12:00:00","issue_date":"2026-12-08","plan_ready_date":"2026-12-15"}]}]"""
+        val r = ru.raspis.app.diary.MySchoolApi.parse(listOf(kotlinx.serialization.json.Json.parseToJsonElement(json)))
+        assertEquals(listOf("5", "4"), r.grades.map { it.value })
+        assertEquals("2026-12-10", r.grades.first().date)
+        assertEquals("Контрольная работа", r.grades.first().type)
+        assertEquals(LocalDate.of(2026, 12, 15), r.tasks.single().first)
+    }
 }
