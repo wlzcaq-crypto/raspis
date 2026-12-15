@@ -118,15 +118,12 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
     var colorFor by remember { mutableStateOf<String?>(null) }
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
-    var pendingImport by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<ByteArray?>(null) }
 
-    val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) scope.launch {
             val ok = runCatching {
-                val text = Repo.exportJson(ctx)
-                withContext(Dispatchers.IO) {
-                    ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
-                }
+                withContext(Dispatchers.IO) { ru.raspis.app.data.Backup.export(ctx, uri) }
             }.isSuccess
             Toast.makeText(ctx, if (ok) "Бэкап сохранён" else "Не удалось сохранить файл", Toast.LENGTH_SHORT).show()
         }
@@ -134,7 +131,7 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val text = runCatching {
-                withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+                withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
             }.getOrNull()
             if (text == null) Toast.makeText(ctx, "Не удалось прочитать файл", Toast.LENGTH_SHORT).show()
             else pendingImport = text
@@ -220,7 +217,34 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
                         ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }) { Text("Дать доступ") }
                 }
+                // Статус: что сейчас и когда сработает
+                var testResult by remember { mutableStateOf<String?>(null) }
+                val status = remember(resumeTick, data, testResult) {
+                    "Сейчас на телефоне: ${MuteController.ringerName(MuteController.currentMode(ctx))}" +
+                        (MuteController.nextMuteText(ctx)?.let { "\n$it" } ?: "")
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(status, style = MaterialTheme.typography.bodySmall, color = LocalMono.current.dim)
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = {
+                    testResult = MuteController.mute(ctx, System.currentTimeMillis() + 60_000, force = true)
+                }) { Text("Проверить: выключить на 1 минуту") }
+                testResult?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalMono.current.text, modifier = Modifier.padding(top = 6.dp)) }
             }
+        }
+
+        Section("На экране блокировки") {
+            SwitchRow(
+                "Живое уведомление урока",
+                "Во время учёбы: текущий урок, кабинет и отсчёт до звонка. Видно на экране блокировки и в строке состояния, а на One UI 8 — в Now Bar",
+                data.liveEnabled,
+            ) { on -> Repo.update(ctx) { it.copy(liveEnabled = on) } }
+            Spacer(Modifier.height(8.dp))
+            SwitchRow(
+                "Вечером напомнить про домашку",
+                "В 19:00, если на завтра есть несделанное",
+                data.eveningHwEnabled,
+            ) { on -> Repo.update(ctx) { it.copy(eveningHwEnabled = on) } }
         }
 
         Section("Каникулы") {
@@ -262,11 +286,11 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
         }
 
         Section("Бэкап") {
-            Text("Расписание, домашка, заметки, каникулы и настройки в одном файле. Сохрани его на Google Диск или в облако Samsung, чтобы перенести на новый телефон.", style = MaterialTheme.typography.bodyMedium)
+            Text("Расписание, домашка с фото, заметки, каникулы и настройки в одном архиве. Сохрани его на Google Диск или в облако Samsung, чтобы перенести на новый телефон.", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { exportFile.launch("raspisanie-${AppClock.today()}.json") }) { Text("Сохранить в файл") }
-                OutlinedButton(onClick = { importFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }) { Text("Восстановить") }
+                FilledTonalButton(onClick = { exportFile.launch("raspisanie-${AppClock.today()}.zip") }) { Text("Сохранить в файл") }
+                OutlinedButton(onClick = { importFile.launch(arrayOf("application/zip", "application/json", "application/octet-stream", "*/*")) }) { Text("Восстановить") }
             }
         }
 
@@ -348,7 +372,7 @@ fun SettingsScreen(data: AppData, onEdit: (EditorRequest) -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     pendingImport = null
-                    val err = Repo.importJson(ctx, text)
+                    val err = ru.raspis.app.data.Backup.import(ctx, text)
                     Toast.makeText(ctx, err ?: "Восстановлено", Toast.LENGTH_SHORT).show()
                 }) { Text("Восстановить") }
             },

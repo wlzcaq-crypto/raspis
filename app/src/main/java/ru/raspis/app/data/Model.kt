@@ -45,7 +45,22 @@ data class Homework(
     val subject: String,
     val text: String,
     val done: Boolean = false,
-)
+    /** Имена файлов фото в filesDir/hw_photos. */
+    val photos: List<String> = emptyList(),
+) {
+    val isEmpty: Boolean get() = text.isBlank() && photos.isEmpty()
+
+    /** Короткий текст для списков и виджета. */
+    fun summary(): String {
+        val t = text.trim().replace('\n', ' ')
+        val ph = if (photos.isEmpty()) "" else "фото: ${photos.size}"
+        return when {
+            t.isEmpty() -> ph
+            ph.isEmpty() -> t
+            else -> "$t · $ph"
+        }
+    }
+}
 
 @Serializable
 data class Holiday(
@@ -59,7 +74,7 @@ data class Holiday(
 data class AppData(
     val schedule: Schedule = DefaultSchedule.value,
     val homework: List<Homework> = emptyList(),
-    val holidays: List<Holiday> = emptyList(),
+    val holidays: List<Holiday> = SpbHolidays2026,
     /** Предмет -> индекс цвета в палитре. */
     val subjectColors: Map<String, Int> = emptyMap(),
     /** Предмет -> постоянная заметка (учитель, что носить и т.п.). */
@@ -71,6 +86,21 @@ data class AppData(
     val muteEnabled: Boolean = false,
     /** true — ставить вибрацию, false — полностью без звука. */
     val muteVibrate: Boolean = false,
+    /** Живое уведомление с текущим уроком (экран блокировки, строка состояния, Now Bar). */
+    val liveEnabled: Boolean = true,
+    /** Вечером напоминать о несделанной домашке на завтра. */
+    val eveningHwEnabled: Boolean = true,
+    val eveningHwMinute: Int = 19 * 60,
+    /** Сколько раз применялись встроенные пресеты (каникулы и т.п.). */
+    val presetVersion: Int = 0,
+)
+
+/** Каникулы СПб 2026/27 для школ по четвертям (рекомендация Минпросвещения, rg.ru). */
+val SpbHolidays2026 = listOf(
+    Holiday(9001, "2026-10-26", "2026-11-03", "Осенние каникулы"),
+    Holiday(9002, "2026-12-31", "2027-01-10", "Зимние каникулы"),
+    Holiday(9003, "2027-03-27", "2027-04-04", "Весенние каникулы"),
+    Holiday(9004, "2027-05-27", "2027-08-31", "Летние каникулы"),
 )
 
 private fun t(h: Int, m: Int) = h * 60 + m

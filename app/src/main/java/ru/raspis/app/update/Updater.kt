@@ -69,10 +69,10 @@ object Updater {
 
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
 
-    /** Проверять сами не чаще раза в 6 часов. */
+    /** При открытии приложения проверяем не чаще раза в 30 минут (фоном — раз в час). */
     fun shouldAutoCheck(ctx: Context): Boolean {
         val last = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("last_check", 0L)
-        return System.currentTimeMillis() - last > 6 * 3600_000L
+        return System.currentTimeMillis() - last > 30 * 60_000L
     }
 
     suspend fun download(ctx: Context, rel: Release, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {

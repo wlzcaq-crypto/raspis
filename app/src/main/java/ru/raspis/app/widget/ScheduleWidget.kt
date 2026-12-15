@@ -429,7 +429,7 @@ private fun LessonRow(data: AppData, s: Slot, past: Boolean, current: Boolean) {
                     if (s.lesson.room.isNotBlank()) append("каб. ").append(s.lesson.room)
                     if (hw != null) {
                         if (isNotEmpty()) append(" · ")
-                        append(if (hw.done) "ДЗ ✓" else "ДЗ: ${hw.text.replace('\n', ' ')}")
+                        append(if (hw.done) "ДЗ ✓" else "ДЗ: ${hw.summary()}")
                     }
                 }
                 if (line.isNotEmpty()) {

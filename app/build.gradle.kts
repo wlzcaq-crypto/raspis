@@ -77,6 +77,8 @@ dependencies {
     implementation("cz.adaptech.tesseract4android:tesseract4android-openmp:4.9.0")
     // Готовые профили компиляции Compose/Glance: быстрее первый запуск и прокрутка
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     testImplementation("junit:junit:4.13.2")
 }

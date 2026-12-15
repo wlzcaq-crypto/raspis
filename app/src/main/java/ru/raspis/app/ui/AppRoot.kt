@@ -329,7 +329,7 @@ private fun NowHero(data: AppData, s: Slot, inLesson: Boolean, minute: Int, onCl
                 ) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(m.heroText))
                     Spacer(Modifier.width(8.dp))
-                    Text(hw.text, color = m.heroText, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(hw.summary(), color = m.heroText, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -368,119 +368,13 @@ fun LessonCard(data: AppData, s: Slot, past: Boolean, onClick: () -> Unit) {
                     Row(Modifier.padding(start = 15.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (!hw.done) GlowDot(m.accent, 5.dp)
                         Text(
-                            (if (hw.done) "✓  " else "  ") + hw.text,
+                            (if (hw.done) "✓  " else "  ") + hw.summary(),
                             style = MaterialTheme.typography.bodySmall,
                             color = (if (hw.done) m.dim else m.text).copy(alpha = if (past) 0.6f else 0.9f),
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-// ================= Урок: домашка и заметка =================
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LessonSheet(data: AppData, t: SheetTarget, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    val opened = remember(t) { DayLogic.slotAt(data, t.date, t.no) }
-    if (opened == null || opened.lesson.isEmpty) {
-        LaunchedEffect(t) { onDismiss() }
-        return
-    }
-    val now = AppClock.now()
-    val next = remember(t) { DayLogic.nextOccurrence(data, opened.lesson.subject, t.date, t.no) }
-    // Если урок уже начался и ДЗ к нему нет — по умолчанию записываем на следующий урок.
-    val started = t.date.atStartOfDay().plusMinutes(opened.bell.start.toLong()) <= now
-    var useNext by remember(t) { mutableStateOf(t.auto && started && opened.homework == null && next != null) }
-    val target = if (useNext && next != null) next else opened
-    var text by remember(target.date, target.no) { mutableStateOf(target.homework?.text ?: "") }
-    var done by remember(target.date, target.no) { mutableStateOf(target.homework?.done ?: false) }
-    val subject = opened.lesson.subject
-    var note by remember(t) { mutableStateOf(data.subjectNotes[subject] ?: "") }
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    fun save() {
-        val hw = Homework(
-            id = target.homework?.id ?: System.currentTimeMillis(),
-            date = target.date.toString(),
-            lessonNo = target.no,
-            subject = subject,
-            text = text.trim(),
-            done = done,
-        )
-        Repo.upsertHomework(ctx, hw)
-        if (note.trim() != (data.subjectNotes[subject] ?: "")) {
-            Repo.update(ctx) { d ->
-                val m = d.subjectNotes.toMutableMap()
-                if (note.isBlank()) m.remove(subject) else m[subject] = note.trim()
-                d.copy(subjectNotes = m)
-            }
-        }
-        onDismiss()
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss, sheetState = state,
-        containerColor = if (LocalMono.current.dark) Color(0xFF0E0E0E) else Color.White,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(14.dp).clip(CircleShape).background(subjectColor(data, subject)))
-                Spacer(Modifier.width(10.dp))
-                Text(subject, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            }
-            Text(
-                buildString {
-                    append("${relDay(opened.date)} · ${opened.no} урок · ${fmtRange(opened.bell)}")
-                    if (opened.lesson.room.isNotBlank()) append(" · каб. ${opened.lesson.room}")
-                },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(16.dp))
-            Text("Домашнее задание", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !useNext, onClick = { useNext = false }, label = { Text("К этому уроку") })
-                if (next != null) {
-                    FilterChip(
-                        selected = useNext, onClick = { useNext = true },
-                        label = { Text("К следующему: ${relDay(next.date)}, ${next.no} урок") },
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = text, onValueChange = { text = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Например: №245, 247; выучить параграф 12") },
-                minLines = 3,
-            )
-            if (target.homework != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = done, onCheckedChange = { done = it })
-                    Text("Сделано")
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = note, onValueChange = { note = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Заметка к предмету") },
-                placeholder = { Text("Учитель, что принести, пароль от сайта…") },
-            )
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (target.homework != null) {
-                    TextButton(onClick = { Repo.deleteHomework(ctx, target.homework.id); onDismiss() }) { Text("Удалить ДЗ") }
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Отмена") }
-                Button(onClick = { save() }) { Text("Сохранить") }
             }
         }
     }
@@ -516,7 +410,11 @@ fun HomeworkScreen(data: AppData, onOpen: (LocalDate, Int, Boolean) -> Unit) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
                         Text("Сделано", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 4.dp))
-                        TextButton(onClick = { Repo.update(ctx) { d -> d.copy(homework = d.homework.filterNot { it.done }) } }) { Text("Очистить") }
+                        TextButton(onClick = {
+                            val photos = data.homework.filter { it.done }.flatMap { it.photos }
+                            Repo.update(ctx) { d -> d.copy(homework = d.homework.filterNot { it.done }) }
+                            ru.raspis.app.data.HwPhotos.delete(ctx, photos)
+                        }) { Text("Очистить") }
                     }
                 }
                 items(done, key = { it.id }) { hw -> HomeworkItem(data, hw, today, onOpen) { Repo.setHomeworkDone(ctx, hw.id, it) } }
@@ -602,13 +500,22 @@ private fun HomeworkItem(data: AppData, hw: Homework, today: LocalDate, onOpen: 
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    hw.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (hw.done) m.faint else m.text.copy(alpha = 0.9f),
-                    textDecoration = if (hw.done) TextDecoration.LineThrough else null,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis,
-                )
+                if (hw.text.isNotBlank()) {
+                    Text(
+                        hw.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (hw.done) m.faint else m.text.copy(alpha = 0.9f),
+                        textDecoration = if (hw.done) TextDecoration.LineThrough else null,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (hw.photos.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        hw.photos.take(4).forEach { PhotoThumb(it, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)), size = 120) }
+                        if (hw.photos.size > 4) Text("+${hw.photos.size - 4}", color = m.dim, modifier = Modifier.align(Alignment.CenterVertically))
+                    }
+                }
             }
         }
     }

@@ -83,7 +83,7 @@ object LessonAlarms {
             append(if (room != null) "Кабинет $room" else "Урок $no")
             append(" · ").append(fmtRange(slot.bell))
         }
-        val hw = slot.homework?.takeIf { !it.done }?.text
+        val hw = slot.homework?.takeIf { !it.done }?.summary()
         val open = Intent(ctx, MainActivity::class.java).apply {
             putExtra(MainActivity.EXTRA_DATE, date.toString())
             putExtra(MainActivity.EXTRA_LESSON, no)
@@ -119,6 +119,8 @@ class SystemEventsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         LessonAlarms.reschedule(context)
         MuteController.reschedule(context)
+        ru.raspis.app.notify.LiveLesson.reschedule(context)
+        ru.raspis.app.notify.EveningHomework.reschedule(context)
         val pr = goAsync()
         AppScope.launch {
             try { WidgetUpdater.updateNow(context.applicationContext) } finally { pr.finish() }

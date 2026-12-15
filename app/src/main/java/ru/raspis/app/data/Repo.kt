@@ -38,7 +38,12 @@ object Repo {
             val f = file(ctx)
             if (f.exists()) json.decodeFromString(AppData.serializer(), f.readText()) else null
         }.getOrNull() ?: AppData()
-        val fixed = loaded.copy(schedule = loaded.schedule.normalized())
+        var fixed = loaded.copy(schedule = loaded.schedule.normalized())
+        // Однократно добавляем каникулы СПб тем, у кого их ещё нет
+        if (fixed.presetVersion < 1) {
+            val have = fixed.holidays.map { it.id }.toSet()
+            fixed = fixed.copy(holidays = fixed.holidays + SpbHolidays2026.filter { it.id !in have && fixed.holidays.none { h -> h.start == it.start } }, presetVersion = 1)
+        }
         return MutableStateFlow(fixed).also { state = it }
     }
 
@@ -67,6 +72,8 @@ object Repo {
         val app = ctx.applicationContext
         LessonAlarms.reschedule(app)
         MuteController.reschedule(app)
+        ru.raspis.app.notify.LiveLesson.reschedule(app)
+        ru.raspis.app.notify.EveningHomework.reschedule(app)
         AppScope.launch { WidgetUpdater.updateNow(app) }
     }
 
@@ -87,7 +94,7 @@ object Repo {
 
     fun upsertHomework(ctx: Context, hw: Homework) = update(ctx) { d ->
         val others = d.homework.filterNot { it.id == hw.id || (it.date == hw.date && it.lessonNo == hw.lessonNo) }
-        d.copy(homework = if (hw.text.isBlank()) others else others + hw)
+        d.copy(homework = if (hw.isEmpty) others else others + hw)
     }
 
     fun setHomeworkDone(ctx: Context, id: Long, done: Boolean) = update(ctx) { d ->
@@ -97,4 +104,7 @@ object Repo {
     fun deleteHomework(ctx: Context, id: Long) = update(ctx) { d ->
         d.copy(homework = d.homework.filterNot { it.id == id })
     }
+
+    /** Новый уникальный id для ДЗ. */
+    fun newId(): Long = System.currentTimeMillis() * 1000 + (0..999).random()
 }
