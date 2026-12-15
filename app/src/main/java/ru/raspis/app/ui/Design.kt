@@ -305,7 +305,7 @@ fun MonoNavBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for ((icon, label, i) in items) NavItem(icon, label, tab == i, Modifier.weight(1f)) { onTab(i) }
+        for ((icon, label, i) in items) NavItem(icon, label, tab == i, Modifier.weight(if (tab == i) 2.3f else 1f)) { onTab(i) }
     }
 }
 
@@ -326,7 +326,7 @@ private fun NavItem(icon: ImageVector, label: String, selected: Boolean, modifie
         if (selected) {
             Text(
                 label, color = m.onAccent, style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(start = 6.dp), maxLines = 1,
+                modifier = Modifier.padding(start = 6.dp), maxLines = 1, softWrap = false,
             )
         }
     }
