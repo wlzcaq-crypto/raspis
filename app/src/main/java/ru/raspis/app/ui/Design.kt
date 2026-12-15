@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -287,6 +288,7 @@ fun MonoNavBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
     val m = LocalMono.current
     val items = listOf(
         Triple(Icons.Filled.DateRange, "Расписание", 0),
+        Triple(Icons.Filled.List, "Дневник", 4),
         Triple(Icons.Filled.Edit, "Домашка", 1),
         Triple(Icons.Filled.Star, "Оценки", 2),
         Triple(Icons.Filled.Settings, "Настройки", 3),
@@ -295,17 +297,17 @@ fun MonoNavBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
             .fillMaxWidth()
             .height(64.dp)
             .clip(shape)
             .background(if (m.dark) Color(0xF2121212) else Color(0xF2FFFFFF))
             .border(1.dp, m.border, shape)
             .padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for ((icon, label, i) in items) NavItem(icon, label, tab == i, Modifier.weight(if (tab == i) 2.3f else 1f)) { onTab(i) }
+        for ((icon, label, i) in items) NavItem(icon, label, tab == i, Modifier.weight(if (tab == i) 2.8f else 1f)) { onTab(i) }
     }
 }
 

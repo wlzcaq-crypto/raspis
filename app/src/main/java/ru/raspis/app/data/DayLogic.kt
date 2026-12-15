@@ -61,7 +61,7 @@ object DayLogic {
         return day.mapIndexedNotNull { i, lesson ->
             if (lesson.isEmpty) null else {
                 val bell = data.schedule.bells.getOrNull(i) ?: return@mapIndexedNotNull null
-                Slot(date, i + 1, bell, lesson, data.homework.firstOrNull { it.date == ds && it.lessonNo == i + 1 })
+                Slot(date, i + 1, bell, lesson, homeworkFor(data, date, i + 1, lesson.subject))
             }
         }
     }
@@ -107,6 +107,29 @@ object DayLogic {
 
     private fun norm(s: String) = s.trim().lowercase()
 
+    /**
+     * Все задания к уроку: записанные ровно на этот урок плюс задания того же предмета на эту дату,
+     * у которых номер урока «не попал» (импорт из дневника, поменялось расписание).
+     */
+    fun homeworkListFor(data: AppData, date: LocalDate, no: Int, subject: String): List<Homework> {
+        val ds = date.toString()
+        val day = data.schedule.days.getOrNull(dayIndex(date)).orEmpty()
+        val key = norm(subject)
+        val exact = data.homework.filter { it.date == ds && it.lessonNo == no }
+        // первый урок этого предмета в дне забирает «потерявшиеся» задания
+        val firstNo = day.indexOfFirst { !it.isEmpty && norm(it.subject) == key } + 1
+        val stray = if (firstNo != no) emptyList() else data.homework.filter { h ->
+            h.date == ds && h.lessonNo != no && norm(h.subject) == key &&
+                day.getOrNull(h.lessonNo - 1)?.let { norm(it.subject) == key } != true
+        }
+        return exact + stray
+    }
+
+    fun homeworkFor(data: AppData, date: LocalDate, no: Int, subject: String): Homework? {
+        val list = homeworkListFor(data, date, no, subject)
+        return list.firstOrNull { !it.done } ?: list.firstOrNull()
+    }
+
     /** Следующее занятие этого предмета после урока [afterNo] даты [after] (сдвоенные уроки пропускаются). */
     fun nextOccurrence(data: AppData, subject: String, after: LocalDate, afterNo: Int): Slot? {
         val key = norm(subject)
@@ -126,7 +149,7 @@ object DayLogic {
         val lesson = data.schedule.days.getOrNull(dayIndex(date))?.getOrNull(no - 1) ?: return null
         val bell = data.schedule.bells.getOrNull(no - 1) ?: return null
         val ds = date.toString()
-        return Slot(date, no, bell, lesson, data.homework.firstOrNull { it.date == ds && it.lessonNo == no })
+        return Slot(date, no, bell, lesson, homeworkFor(data, date, no, lesson.subject))
     }
 }
 

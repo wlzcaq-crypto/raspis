@@ -238,21 +238,7 @@ fun GradesScreen(data: AppData) {
         }
     }
 
-    openGrade?.let { g ->
-        AlertDialog(
-            onDismissRequest = { openGrade = null },
-            title = { Text("${g.value} · ${g.subject}") },
-            text = {
-                Column {
-                    if (g.date.isNotEmpty()) Text(runCatching { val d = LocalDate.parse(g.date); "${ru.raspis.app.data.dayName(d)}, ${fmtDate(d)}" }.getOrDefault(g.date))
-                    if (g.type.isNotEmpty()) Text("За что: ${g.type}", modifier = Modifier.padding(top = 6.dp))
-                    if (g.comment.isNotEmpty()) Text("Комментарий: ${g.comment}", modifier = Modifier.padding(top = 6.dp))
-                    if (g.type.isEmpty() && g.comment.isEmpty()) Text("Дневник не указал, за что оценка.", color = m.dim, modifier = Modifier.padding(top = 6.dp))
-                }
-            },
-            confirmButton = { TextButton(onClick = { openGrade = null }) { Text("Ок") } },
-        )
-    }
+    openGrade?.let { g -> GradeDetailsDialog(g) { openGrade = null } }
 
     editNorm?.let { n ->
         var value by remember(n.subject) { mutableStateOf(n.need.toString()) }
@@ -331,7 +317,7 @@ private fun SubjectGrades(data: AppData, subject: String, list: List<Grade>, nor
 }
 
 @Composable
-private fun GradeChip(g: Grade, onClick: () -> Unit) {
+internal fun GradeChip(g: Grade, onClick: () -> Unit) {
     val m = LocalMono.current
     val shape = RoundedCornerShape(10.dp)
     val strong = (g.numeric ?: 0) >= 4
@@ -393,4 +379,22 @@ object GradeNorms {
             Norm(subj, n, data.gradeNorms[subj] ?: def, have, name, left)
         }
     }
+}
+
+@Composable
+internal fun GradeDetailsDialog(g: Grade, onDismiss: () -> Unit) {
+    val m = LocalMono.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${g.value} · ${g.subject}") },
+        text = {
+            Column {
+                if (g.date.isNotEmpty()) Text(runCatching { val d = LocalDate.parse(g.date); "${ru.raspis.app.data.dayName(d)}, ${fmtDate(d)}" }.getOrDefault(g.date))
+                if (g.type.isNotEmpty()) Text("За что: ${g.type}", modifier = Modifier.padding(top = 6.dp))
+                if (g.comment.isNotEmpty()) Text("Комментарий: ${g.comment}", modifier = Modifier.padding(top = 6.dp))
+                if (g.type.isEmpty() && g.comment.isEmpty()) Text("Дневник не указал, за что оценка.", color = m.dim, modifier = Modifier.padding(top = 6.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Ок") } },
+    )
 }

@@ -131,6 +131,7 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
         when (r.tab) {
             "hw" -> tab = 1
             "grades" -> tab = 2
+            "diary" -> tab = 4
             "settings" -> tab = 3
             "editor" -> editor = EditorRequest(data.schedule, fromPhoto = false)
         }
@@ -176,6 +177,7 @@ fun AppRoot(requests: MutableStateFlow<OpenRequest?>) {
                 ) { s -> sheet = SheetTarget(s.date, s.no, auto = true) }
                 1 -> HomeworkScreen(data, onOpen = { d, n, auto -> sheet = SheetTarget(d, n, auto) })
                 2 -> GradesScreen(data)
+                4 -> DiaryScreen(data) { d, n -> sheet = SheetTarget(d, n, auto = false) }
                 else -> SettingsScreen(data, onEdit = { editor = it })
             }
         }
@@ -688,5 +690,5 @@ private fun HomeworkItem(data: AppData, hw: Homework, today: LocalDate, onOpen: 
     }
 }
 
-private fun weekRange(a: LocalDate, b: LocalDate): String =
+internal fun weekRange(a: LocalDate, b: LocalDate): String =
     if (a.month == b.month) "${a.dayOfMonth}–${fmtDate(b)}" else "${fmtDate(a)} – ${fmtDate(b)}"
