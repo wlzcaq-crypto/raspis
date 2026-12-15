@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.style.TextDecoration
 import android.os.Build
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.draw.shadow
@@ -443,38 +445,145 @@ fun LessonCard(data: AppData, s: Slot, past: Boolean, onClick: () -> Unit) {
 fun HomeworkScreen(data: AppData, onOpen: (LocalDate, Int, Boolean) -> Unit) {
     val ctx = LocalContext.current
     val today = AppClock.today()
-    val todo = data.homework.filter { !it.done }.sortedWith(compareBy({ it.date }, { it.lessonNo }))
-    val done = data.homework.filter { it.done }.sortedWith(compareByDescending<Homework> { it.date }.thenBy { it.lessonNo }).take(40)
-    var pick by remember { mutableStateOf(false) }
+    // Неделя: по умолчанию текущая (в воскресенье — следующая, она нужнее)
+    val baseMonday = remember(today) {
+        val mon = today.minusDays((today.dayOfWeek.value - 1).toLong())
+        if (today.dayOfWeek == DayOfWeek.SUNDAY) mon.plusWeeks(1) else mon
+    }
+    var weekOffset by rememberSaveable { mutableIntStateOf(0) }
+    val monday = baseMonday.plusWeeks(weekOffset.toLong())
+    val sunday = monday.plusDays(6)
+    fun dateOf(hw: Homework) = runCatching { LocalDate.parse(hw.date) }.getOrNull()
+    val inWeek = data.homework.filter { h -> dateOf(h)?.let { it in monday..sunday } == true }
+    val byDay = inWeek.groupBy { dateOf(it)!! }.toSortedMap()
+    val weekTodo = inWeek.count { !it.done }
+    val overdue = data.homework.filter { h -> !h.done && dateOf(h)?.let { it < today && it < monday } == true }
+        .sortedWith(compareBy({ it.date }, { it.lessonNo }))
+    var showOverdue by rememberSaveable { mutableStateOf(false) }
+    var dragX by remember { mutableStateOf(0f) }
+    val m = LocalMono.current
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = 0f },
+                    onDragEnd = {
+                        if (dragX < -120f) weekOffset++ else if (dragX > 120f) weekOffset--
+                        dragX = 0f
+                    },
+                ) { _, d -> dragX += d }
+            },
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 20.dp, bottom = BottomBarSpace + 72.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
-                Column(Modifier.padding(start = 4.dp, bottom = 8.dp)) {
-                    Text(if (todo.isEmpty()) "всё сделано" else "осталось ${todo.size}", style = MaterialTheme.typography.labelLarge, color = LocalMono.current.dim)
+                Column(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
+                    Text(
+                        if (inWeek.isEmpty()) "заданий нет" else if (weekTodo == 0) "всё сделано" else "осталось $weekTodo",
+                        style = MaterialTheme.typography.labelLarge, color = m.dim,
+                    )
                     GradientText("Домашка", MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp))
                 }
             }
-            if (todo.isEmpty()) {
-                item { InfoCard("Всё сделано", "Нажми на урок в расписании или на кнопку внизу, чтобы записать задание.") }
+            item {
+                MonoCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { weekOffset-- }) { Icon(Icons.Filled.KeyboardArrowLeft, "Прошлая неделя") }
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(enabled = weekOffset != 0) { weekOffset = 0 },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(weekRange(monday, sunday), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                when (weekOffset) {
+                                    0 -> "эта неделя"; 1 -> "следующая неделя"; -1 -> "прошлая неделя"
+                                    else -> "к этой неделе"
+                                },
+                                style = MaterialTheme.typography.labelMedium, color = m.dim,
+                            )
+                        }
+                        IconButton(onClick = { weekOffset++ }) { Icon(Icons.Filled.KeyboardArrowRight, "Следующая неделя") }
+                    }
+                    // точки по дням: сколько заданий и всё ли сделано
+                    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        for (i in 0..5) {
+                            val d = monday.plusDays(i.toLong())
+                            val list = byDay[d].orEmpty()
+                            val left = list.count { !it.done }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                Text(
+                                    dayShort(d.dayOfWeek), style = MaterialTheme.typography.labelMedium,
+                                    color = if (d == today) m.text else m.dim,
+                                    fontWeight = if (d == today) FontWeight.Bold else FontWeight.Normal,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    Modifier.size(22.dp).clip(CircleShape)
+                                        .background(if (list.isNotEmpty() && left == 0) m.accent else Color.Transparent)
+                                        .border(1.dp, if (list.isEmpty()) m.border else m.dim, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    when {
+                                        list.isEmpty() -> {}
+                                        left == 0 -> Text("✓", color = m.onAccent, style = MaterialTheme.typography.labelSmall)
+                                        else -> Text("$left", style = MaterialTheme.typography.labelSmall, color = m.text)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            items(todo, key = { it.id }) { hw -> HomeworkItem(data, hw, today, onOpen) { Repo.setHomeworkDone(ctx, hw.id, it) } }
-            if (done.isNotEmpty()) {
+            if (weekOffset >= 0 && overdue.isNotEmpty()) {
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
-                        Text("Сделано", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 4.dp))
-                        TextButton(onClick = {
+                    MonoCard(Modifier.fillMaxWidth(), onClick = { showOverdue = !showOverdue }) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Не сделано с прошлых недель: ${overdue.size}",
+                                style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(if (showOverdue) "скрыть" else "показать", style = MaterialTheme.typography.labelMedium, color = m.dim)
+                        }
+                    }
+                }
+                if (showOverdue) items(overdue, key = { "o" + it.id }) { hw -> HomeworkItem(data, hw, today, onOpen) { Repo.setHomeworkDone(ctx, hw.id, it) } }
+            }
+            if (byDay.isEmpty()) {
+                item {
+                    InfoCard(
+                        "На этой неделе пусто",
+                        if (weekOffset < 0) "Заданий за эту неделю нет." else "Нажми на урок в расписании или на кнопку внизу, чтобы записать задание.",
+                    )
+                }
+            }
+            byDay.forEach { (d, list) ->
+                item(key = "d$d") {
+                    Row(Modifier.padding(start = 4.dp, top = 10.dp), verticalAlignment = Alignment.Bottom) {
+                        Text(dayName(d), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            fmtDate(d) + when (d) { today -> " · сегодня"; today.plusDays(1) -> " · завтра"; else -> "" },
+                            style = MaterialTheme.typography.labelMedium, color = m.dim, modifier = Modifier.padding(bottom = 2.dp),
+                        )
+                    }
+                }
+                items(list.sortedWith(compareBy({ it.done }, { it.lessonNo })), key = { it.id }) { hw ->
+                    HomeworkItem(data, hw, today, onOpen, showDate = false) { Repo.setHomeworkDone(ctx, hw.id, it) }
+                }
+            }
+            if (data.homework.any { it.done }) {
+                item {
+                    TextButton(
+                        onClick = {
                             val photos = data.homework.filter { it.done }.flatMap { it.photos }
                             Repo.update(ctx) { d -> d.copy(homework = d.homework.filterNot { it.done }) }
                             ru.raspis.app.data.HwPhotos.delete(ctx, photos)
-                        }) { Text("Очистить") }
-                    }
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                    ) { Text("Удалить все сделанные", color = m.dim) }
                 }
-                items(done, key = { it.id }) { hw -> HomeworkItem(data, hw, today, onOpen) { Repo.setHomeworkDone(ctx, hw.id, it) } }
             }
         }
         val mono = LocalMono.current
@@ -530,7 +639,7 @@ fun HomeworkScreen(data: AppData, onOpen: (LocalDate, Int, Boolean) -> Unit) {
 }
 
 @Composable
-private fun HomeworkItem(data: AppData, hw: Homework, today: LocalDate, onOpen: (LocalDate, Int, Boolean) -> Unit, onDone: (Boolean) -> Unit) {
+private fun HomeworkItem(data: AppData, hw: Homework, today: LocalDate, onOpen: (LocalDate, Int, Boolean) -> Unit, showDate: Boolean = true, onDone: (Boolean) -> Unit) {
     val m = LocalMono.current
     val date = runCatching { LocalDate.parse(hw.date) }.getOrDefault(today)
     val overdue = !hw.done && date < today
@@ -550,7 +659,7 @@ private fun HomeworkItem(data: AppData, hw: Homework, today: LocalDate, onOpen: 
                     GlowDot(subjectColor(data, hw.subject), 7.dp)
                     Spacer(Modifier.width(8.dp))
                     Text(hw.subject, style = MaterialTheme.typography.titleSmall, color = if (hw.done) m.dim else m.text, modifier = Modifier.weight(1f))
-                    Text(
+                    if (showDate || overdue) Text(
                         if (overdue) "просрочено" else relDay(date, today),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (overdue) MaterialTheme.colorScheme.error else m.dim,
@@ -577,3 +686,6 @@ private fun HomeworkItem(data: AppData, hw: Homework, today: LocalDate, onOpen: 
         }
     }
 }
+
+private fun weekRange(a: LocalDate, b: LocalDate): String =
+    if (a.month == b.month) "${a.dayOfMonth}–${fmtDate(b)}" else "${fmtDate(a)} – ${fmtDate(b)}"
