@@ -118,17 +118,26 @@ object MySchoolApi {
      */
     suspend fun fetch(ctx: Context): List<JsonElement> = withContext(Dispatchers.IO) {
         val cookie = cookies(ctx) ?: throw Expired()
-        val bodies = (requests(ctx).mapNotNull(::withoutHash) + listOfNotNull(buildBody(requests(ctx)))).distinct()
+        val captured = requests(ctx)
+        val bodies = (captured.mapNotNull(::withoutHash) + listOfNotNull(buildBody(captured))).distinct()
         if (bodies.isEmpty()) throw IllegalStateException("Открой на сайте «Дневник» ученика и нажми «Готово» — так я пойму, чей дневник смотреть")
         val ok = mutableListOf<JsonElement>()
         val codes = mutableListOf<Int>()
-        for (b in bodies) {
+        suspend fun send(b: String) {
             val (code, text) = post(cookie, b)
             codes += code
             if (code == 401 || code == 403 || code in 300..399) throw Expired()
             if (code == 200 && text != null) runCatching { ok += json.parseToJsonElement(text) }
         }
-        ru.raspis.app.report.BugReport.log(ctx, "Моя школа: запросов ${bodies.size}, ответы ${codes.joinToString(",")}")
+        for (b in bodies) send(b)
+        // сайт сам просит только текущий период — догружаем оценки и домашку за все периоды учебного года
+        val periods = periods(ok)
+        val extra = periodBodies(captured, periods.map { it.first })
+        for (b in extra) runCatching { send(b) }
+        ru.raspis.app.report.BugReport.log(
+            ctx,
+            "Моя школа: запросов ${bodies.size}+${extra.size}, периодов ${periods.size}, ответы ${codes.joinToString(",")}, поля запроса: ${requestKeys(captured)}",
+        )
         if (ok.isEmpty()) {
             throw IllegalStateException(
                 if (codes.all { it == 400 }) "«Моя школа» не приняла запрос (ошибка 400). Войди заново и на сайте открой «Дневник» и «Домашние задания», потом «Готово»."
@@ -136,6 +145,57 @@ object MySchoolApi {
             )
         }
         ok
+    }
+
+    /** Какие поля сайт кладёт в запрос (без значений) — для отчёта об ошибке. */
+    private fun requestKeys(captured: List<String>): String = captured.flatMap { b ->
+        (runCatching { json.parseToJsonElement(b) as? JsonArray }.getOrNull() ?: JsonArray(emptyList()))
+            .mapNotNull { (it as? JsonObject)?.let { o -> (o["obj_type"] as? JsonPrimitive)?.contentOrNull + "{" + o.keys.joinToString(",") + "}" } }
+    }.distinct().joinToString(" ")
+
+    /** Периоды (четверти/полугодия) учебного года из student_classes: id и даты. */
+    fun periods(responses: List<JsonElement>): List<Pair<String, String>> {
+        val out = linkedMapOf<String, String>()
+        fun walk(x: JsonElement, depth: Int) {
+            if (depth > 7) return
+            when (x) {
+                is JsonArray -> x.forEach { walk(it, depth + 1) }
+                is JsonObject -> {
+                    val ps = x["periods"] as? JsonArray
+                    ps?.forEach { p ->
+                        val o = p as? JsonObject ?: return@forEach
+                        val id = (o["period_id"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                        out[id] = (o["period_start_date"] as? JsonPrimitive)?.contentOrNull ?: ""
+                    }
+                    x.values.forEach { walk(it, depth + 1) }
+                }
+                else -> {}
+            }
+        }
+        responses.forEach { walk(it, 0) }
+        val yearStart = LocalDate.now().let { if (it.monthValue >= 8) LocalDate.of(it.year, 8, 1) else LocalDate.of(it.year - 1, 8, 1) }
+        return out.entries.filter { (_, d) -> DiaryApi.parseDate(d)?.let { it >= yearStart } ?: true }.map { it.key to it.value }.take(6)
+    }
+
+    /**
+     * Запросы оценок и домашки по каждому периоду. Берём запрос самого сайта как образец
+     * (все его поля), меняем только раздел и период.
+     */
+    private fun periodBodies(captured: List<String>, periodIds: List<String>): List<String> {
+        if (periodIds.isEmpty()) return emptyList()
+        val samples = captured.flatMap { b -> (runCatching { json.parseToJsonElement(b) as? JsonArray }.getOrNull() ?: JsonArray(emptyList())).mapNotNull { it as? JsonObject } }
+        val base = samples.firstOrNull { (it["obj_type"] as? JsonPrimitive)?.contentOrNull == "student_marks" } ?: samples.firstOrNull() ?: return emptyList()
+        val key = listOf("interval_id", "period_id").firstOrNull { it in base } ?: "interval_id"
+        val out = mutableListOf<String>()
+        for (t in listOf("student_marks", "student_homeworks_materials")) for (pid in periodIds) {
+            val o = base.toMutableMap()
+            o["obj_type"] = JsonPrimitive(t)
+            o[key] = pid.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(pid)
+            o["hash"] = JsonNull
+            o.remove("prev_hash")
+            out += JsonArray(listOf(JsonObject(o))).toString()
+        }
+        return out
     }
 
     // ---------- разбор ----------

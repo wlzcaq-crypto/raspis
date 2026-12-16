@@ -140,7 +140,9 @@ object DiarySync {
             val today = AppClock.today()
             val r = if (st.source == SRC_MYSCHOOL) fetchMySchool(app, extra) else fetchSpb(app, st, today)
             val diaryTasks = mergeHomework(app, r.tasks, today)
-            val grades = r.grades.distinctBy { it.key }.sortedByDescending { it.date }
+            // «Моя школа» иногда отдаёт только свежие оценки — старые не теряем, копим
+            val merged = if (st.source == SRC_MYSCHOOL) r.grades + st.grades.filter { old -> r.grades.none { it.key == old.key } } else r.grades
+            val grades = merged.distinctBy { it.key }.sortedByDescending { it.date }
             val oldKeys = st.grades.map { it.key }.toSet()
             val fresh = if (st.lastSync > 0) grades.filter { it.key !in oldKeys } else emptyList()
             save(
