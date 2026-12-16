@@ -201,7 +201,7 @@ private fun WidgetContent(data: AppData, v: DayView, now: LocalDateTime) {
     ) {
         when {
             v.slots.isEmpty() -> Empty(v)
-            size.height < 100.dp -> Strip(data, v)
+            size.height < 100.dp -> Strip(data, v, narrow = size.width < 160.dp, short = size.height < 56.dp)
             size.height < 170.dp -> NowNext(data, v, wide = size.width >= 250.dp)
             else -> Full(data, v, now, hero = true)
         }
@@ -246,17 +246,26 @@ internal fun headline(v: DayView): Headline? = when (val s = v.now) {
 // ---------- 1 ряд ----------
 
 @Composable
-private fun Strip(data: AppData, v: DayView) {
+private fun Strip(data: AppData, v: DayView, narrow: Boolean = false, short: Boolean = false) {
     val h = headline(v) ?: return Empty(v)
     Row(
         modifier = GlanceModifier.fillMaxSize().clickable(openLesson(h.slot)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ColorBar(subjectColor(data, h.slot.lesson.subject), 32)
-        Spacer(GlanceModifier.width(10.dp))
+        ColorBar(subjectColor(data, h.slot.lesson.subject), if (short) 22 else 32)
+        Spacer(GlanceModifier.width(if (narrow) 6.dp else 10.dp))
         Column(GlanceModifier.defaultWeight()) {
-            T(h.title, 15, bold = true)
-            T(h.sub, 12, W.dim)
+            if (narrow) {
+                // узкий виджет: предмет и кабинет, без длинной подписи
+                T(h.slot.lesson.subject, 13, bold = true)
+                if (!short) {
+                    val room = roomText(h.slot)
+                    T(if (room.isNotEmpty()) room else "${h.slot.no} урок", 11, W.dim)
+                }
+            } else {
+                T(h.title, 15, bold = true)
+                if (!short) T(h.sub, 12, W.dim)
+            }
         }
     }
 }

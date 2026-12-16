@@ -244,7 +244,7 @@ fun ScheduleScreen(
                 DayLogic.holidayCountdown(data, today, long = true)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = m.faint)
                 }
-                if (isTodaySel && DayLogic.oversleep(data, now) != null) {
+                if (isTodaySel && slots.isNotEmpty() && minute < slots.first().bell.start + 120 && DayLogic.oversleep(data, now) != null) {
                     MonoPill("Проспал?", false, Modifier.padding(top = 8.dp)) { overslept = true }
                 }
             }
