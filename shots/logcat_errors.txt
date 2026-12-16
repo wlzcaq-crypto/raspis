@@ -1,0 +1,17 @@
+--------- beginning of system
+12-16 19:53:23.964   543   543 E JobServiceContext: Binding died for 0:ru.raspis.app
+12-16 19:53:23.977   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+12-16 19:53:23.977   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+12-16 19:53:23.978   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+12-16 19:53:23.978   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+12-16 19:53:23.978   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+12-16 19:53:23.978   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+12-16 19:53:23.993   543   543 E JobServiceContext: Binding died for 0:ru.raspis.app
+12-16 19:53:23.995   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+12-16 19:53:23.995   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+12-16 19:53:23.996   543   543 E JobServiceContext: Binding died for ru.raspis.app but no running job on this context
+--------- beginning of main
+12-16 19:53:24.351   425   425 E BpTransactionCompletedListener: Failed to transact (-32)
+12-16 19:53:24.356  1770  2153 E HwDetectorWithState: a: 3
+12-16 19:53:28.171   543  3705 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+12-16 19:53:33.234   543  7833 E GnssPsdsDownloader: No Long-Term PSDS servers were specified in the GnssConfiguration
